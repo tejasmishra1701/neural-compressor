@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from nc.model import ByteTransformer, ModelConfig
-from nc.train import TrainConfig, load_config, lr_at, param_groups, train
+from nc.train import TrainConfig, load_config, lr_at, param_groups, time_steps, train
 
 TEXT = (
     "A language model is a probability model over the next symbol. "
@@ -132,3 +132,41 @@ def test_time_limit_stops_with_a_checkpoint(tmp_path) -> None:
     assert result.step == 1 and not result.finished
     ckpt = torch.load(result.checkpoint_path, weights_only=True)
     assert ckpt["step"] == 1
+
+
+def test_config_can_inherit_from_a_base_file(tmp_path) -> None:
+    (tmp_path / "base.yaml").write_text(
+        "name: base\nlr: 1e-3\nmax_steps: 100\n"
+        "model:\n  n_layers: 6\n  d_model: 256\n  n_heads: 4\n"
+    )
+    sub = tmp_path / "sweep"
+    sub.mkdir()
+    (sub / "child.yaml").write_text(
+        "base: ../base.yaml\nname: child\nlr: 3e-3\nmodel:\n  n_layers: 2\n"
+    )
+    cfg = load_config(sub / "child.yaml")
+    assert (cfg.name, cfg.lr, cfg.max_steps) == ("child", 3e-3, 100)
+    # Model keys merge one by one: the child changes depth and keeps the base width.
+    assert (cfg.model.n_layers, cfg.model.d_model, cfg.model.n_heads) == (2, 256, 4)
+
+
+def test_shipped_configs_load_and_match_the_guide() -> None:
+    root = Path(__file__).parent.parent / "configs"
+    small = load_config(root / "small-en.yaml")
+    assert (small.model.n_layers, small.model.d_model, small.model.n_heads) == (6, 256, 4)
+    assert small.model.context == 512
+    assert (small.val_fraction, small.test_fraction) == (0.05, 0.05)
+    rates = sorted(load_config(p).lr for p in (root / "sweep").glob("*.yaml"))
+    assert rates == [3e-4, 1e-3, 3e-3]
+    for path in (root / "sweep").glob("*.yaml"):
+        cfg = load_config(path)
+        assert cfg.model == small.model and cfg.data_path == small.data_path
+        assert cfg.name != small.name  # a sweep must never overwrite the real run
+    assert load_config(root / "tiny-debug.yaml").amp is False
+
+
+def test_time_steps_measures_a_rate_and_leaves_nothing_behind(tmp_path) -> None:
+    cfg = small_config(tmp_path)
+    rate = time_steps(cfg, steps=10)
+    assert rate > 0
+    assert not cfg.run_dir.exists()

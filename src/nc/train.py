@@ -10,7 +10,7 @@ import csv
 import math
 import os
 import time
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 import torch
@@ -69,8 +69,23 @@ class TrainConfig:
         return Path(self.out_dir) / self.name
 
 
+def _read_config_dict(path: Path) -> dict:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    base = raw.pop("base", None)
+    if base is None:
+        return raw
+    # `base: other.yaml` (path relative to this file) loads that config first;
+    # the keys in this file then override it. Used by the learning-rate sweep.
+    merged = _read_config_dict(path.parent / base)
+    model = {**merged.get("model", {}), **raw.pop("model", {})}
+    merged.update(raw)
+    if model:
+        merged["model"] = model
+    return merged
+
+
 def load_config(path: str | Path) -> TrainConfig:
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    raw = _read_config_dict(Path(path))
     model = ModelConfig(**raw.pop("model", {}))
     return TrainConfig(model=model, **raw)
 
@@ -146,6 +161,7 @@ class TrainResult:
     step: int  # steps completed in total, across resumes
     finished: bool  # reached max_steps
     losses: list[float]  # training loss in nats for each step run in this call
+    seconds: float  # wall-clock time spent in the training loop in this call
     val_bpb: float | None
     val_bpb_ema: float | None
     checkpoint_path: Path
@@ -360,8 +376,32 @@ def train(
         step=step,
         finished=finished,
         losses=losses,
+        seconds=time.perf_counter() - start_time,
         val_bpb=val_bpb,
         val_bpb_ema=val_bpb_ema,
         checkpoint_path=ckpt_path,
         final_path=final_path,
     )
+
+
+def time_steps(cfg: TrainConfig, steps: int = 200) -> float:
+    """Run a few real training steps and return steps per second.
+
+    Used to size a run before starting it: measure, then set max_steps so the
+    run fits the session with time to spare. Nothing is kept from the trial.
+    """
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        never = 10**12
+        trial = replace(
+            cfg,
+            out_dir=tmp,
+            max_steps=max(cfg.max_steps, steps + 1),
+            log_interval=never,
+            eval_interval=never,
+            checkpoint_interval=never,
+            checkpoint_minutes=1e9,
+        )
+        result = train(trial, resume=False, stop_after_steps=steps, quiet=True)
+    return steps / result.seconds

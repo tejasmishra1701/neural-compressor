@@ -3,7 +3,7 @@ name = "neural-compressor"
 version = "0.1.0"
 description = "A text compressor built from a small transformer language model and an arithmetic coder"
 readme = "README.md"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0.5",
     "torch>=2.15.0",
@@ -20,7 +20,7 @@ dev = [
     "ruff>=0.6",
     "pyright>=1.1",
     "constriction>=0.5.0",
-    "numpy>=2.5.5",
+    "numpy>=1.26",
 ]
 
 [build-system]
@@ -37,8 +37,9 @@ markers = ["slow: takes over 10 seconds; run with: pytest -m slow"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py311"
 src = ["src", "tests"]
+extend-exclude = ["notebooks"]  # Kaggle cells use ! and % magics
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
@@ -49,7 +50,7 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.pyright]
 include = ["src", "tests"]
-pythonVersion = "3.12"
+pythonVersion = "3.11"
 typeCheckingMode = "standard"
 venvPath = "."
 venv = ".venv"

@@ -60,3 +60,56 @@ def get_batch(
     offsets = torch.arange(context + 1)
     crops = data[starts[:, None] + offsets[None, :]].long()
     return crops[:, :-1].to(device), crops[:, 1:].to(device)
+
+
+ENWIK8_URL = "https://mattmahoney.net/dc/enwik8.zip"
+ENWIK8_SIZE = 100_000_000  # the first 10^8 bytes of an English Wikipedia dump
+ENWIK8_SHA256 = "2b49720ec4d78c3c9fabaee6e4179a5e997302b3a70029f30f2d582218c024a8"
+
+
+def download_enwik8(dest_dir: str | Path = "data") -> Path:
+    """Fetch and unpack enwik8 into dest_dir, resuming a partial download if one exists.
+
+    The standard split is by position: first 90 MB train, next 5 MB validation,
+    last 5 MB test, which split_bytes(data, 0.05, 0.05) reproduces exactly.
+    """
+    import hashlib
+    import urllib.error
+    import urllib.request
+    import zipfile
+
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / "enwik8"
+    if target.exists() and target.stat().st_size == ENWIK8_SIZE:
+        return target
+
+    archive = dest_dir / "enwik8.zip"
+    if not (archive.exists() and zipfile.is_zipfile(archive)):
+        # The server is slow; keep what has arrived and ask only for the rest.
+        for _attempt in range(200):
+            have = archive.stat().st_size if archive.exists() else 0
+            request = urllib.request.Request(ENWIK8_URL, headers={"Range": f"bytes={have}-"})
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    resumed = response.status == 206
+                    with archive.open("ab" if resumed else "wb") as f:
+                        while chunk := response.read(1 << 16):
+                            f.write(chunk)
+            except urllib.error.HTTPError as err:
+                if err.code != 416:  # 416 = nothing left to fetch
+                    raise
+            except (TimeoutError, urllib.error.URLError, ConnectionError):
+                continue  # stalled or dropped connection: reconnect and resume
+            if zipfile.is_zipfile(archive):
+                break
+        else:
+            raise RuntimeError(f"could not finish downloading {ENWIK8_URL}")
+
+    with zipfile.ZipFile(archive) as z:
+        z.extract("enwik8", dest_dir)
+    data = target.read_bytes()
+    if len(data) != ENWIK8_SIZE or hashlib.sha256(data).hexdigest() != ENWIK8_SHA256:
+        target.unlink()
+        raise RuntimeError("enwik8 failed its size or checksum check; delete the zip and retry")
+    return target

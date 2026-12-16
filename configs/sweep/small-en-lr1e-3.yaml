@@ -1,0 +1,7 @@
+# Learning-rate sweep: a short run of small-en at peak lr 1e-3.
+# Compare val_bpb at the last step across the three sweep files.
+base: ../small-en.yaml
+name: sweep-small-en-lr1e-3
+lr: 1.0e-03
+max_steps: 3000
+eval_interval: 500

@@ -68,12 +68,18 @@ def train_command(
     max_minutes: float | None = typer.Option(
         None, help="Stop with a checkpoint after this many minutes (for session limits)."
     ),
+    out_dir: Path | None = typer.Option(
+        None, help="Override the config's out_dir (where checkpoints and logs go)."
+    ),
 ) -> None:
     """Train a model from a config file, checkpointing so the run can be resumed."""
     # Imported here so commands that need no model do not pay for loading PyTorch.
     from nc.train import load_config, train
 
-    result = train(load_config(config), resume=resume, max_minutes=max_minutes)
+    cfg = load_config(config)
+    if out_dir is not None:
+        cfg.out_dir = str(out_dir)
+    result = train(cfg, resume=resume, max_minutes=max_minutes)
     if result.val_bpb is not None and result.val_bpb_ema is not None:
         typer.echo(
             f"step {result.step}: val {result.val_bpb:.4f} bpb, "
@@ -127,6 +133,40 @@ def decompress_command(
         raise typer.Exit(code=1) from err
     dest.write_bytes(data)
     typer.echo(f"wrote {len(data)} bytes in {time.perf_counter() - start:.2f} s")
+
+
+@app.command("time-steps")
+def time_steps_command(
+    config: Path = typer.Argument(..., exists=True, dir_okay=False, help="YAML config file."),
+    steps: int = typer.Option(200, help="Training steps to time."),
+    session_hours: float = typer.Option(9.0, help="Length of the session the run must fit in."),
+) -> None:
+    """Time real training steps and suggest how many fit in a session with 15% spare."""
+    from nc.train import load_config, time_steps
+
+    cfg = load_config(config)
+    rate = time_steps(cfg, steps)
+    per_hour = rate * 3600
+    fits = int(per_hour * session_hours * 0.85)
+    typer.echo(f"{rate:.2f} steps/s = {per_hour:,.0f} steps/hour (timed over {steps} steps)")
+    typer.echo(f"a {session_hours:g} h session with 15% spare fits about {fits:,} steps")
+    typer.echo(f"config asks for max_steps = {cfg.max_steps:,}")
+    typer.echo("note: evaluation and checkpoint time are not included")
+
+
+data_app = typer.Typer(help="Fetch training corpora.", no_args_is_help=True)
+app.add_typer(data_app, name="data")
+
+
+@data_app.command("enwik8")
+def data_enwik8(
+    dest: Path = typer.Option(Path("data"), help="Directory to put enwik8 in."),
+) -> None:
+    """Download enwik8 (100 MB of English Wikipedia; a 36 MB zip) and check it."""
+    from nc.data import download_enwik8
+
+    path = download_enwik8(dest)
+    typer.echo(f"{path}: {path.stat().st_size:,} bytes, checksum ok")
 
 
 if __name__ == "__main__":

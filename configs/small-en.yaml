@@ -1,0 +1,35 @@
+# The first real English model: about 4.9M parameters, trained on enwik8.
+# Meant for a Kaggle GPU. Fetch the data first: uv run nc data enwik8
+#
+# Before a long run: uv run nc time-steps configs/small-en.yaml
+# then set max_steps to what fits the session. The value below is a starting
+# point, not a measured budget.
+name: small-en
+data_path: data/enwik8
+
+# Standard enwik8 split: first 90 MB train, next 5 MB validation, last 5 MB test.
+# Training never touches the last 10 MB; the test 5 MB is only for the benchmark.
+val_fraction: 0.05
+test_fraction: 0.05
+
+model:
+  n_layers: 6
+  d_model: 256
+  n_heads: 4
+  context: 512
+  dropout: 0.0
+
+batch_size: 64
+max_steps: 100000
+lr: 1.0e-3
+log_interval: 200
+eval_interval: 2000
+eval_batches: 50
+checkpoint_interval: 5000
+checkpoint_minutes: 10
+
+seed: 0
+# Mixed precision only takes effect on a CUDA GPU. Set this to false before
+# training on the GTX 1650, which produces NaN losses in half precision.
+amp: true
+device: auto
