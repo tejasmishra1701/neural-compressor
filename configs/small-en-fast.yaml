@@ -1,0 +1,9 @@
+# small-en with a short schedule: same model, same data, 20,000 steps.
+# About 50 minutes on a Kaggle T4 (measured 6.8 to 7.6 steps/s there).
+# The learning-rate schedule is fitted to the shorter run, which works better
+# than stopping the 100,000-step run early.
+base: small-en.yaml
+name: small-en-fast
+max_steps: 20000
+eval_interval: 1000
+checkpoint_interval: 2000
