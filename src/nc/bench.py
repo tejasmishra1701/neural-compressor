@@ -295,3 +295,67 @@ def write_outputs(run: BenchRun, command: str, root: Path = Path(".")) -> tuple[
     write_csv(run, csv_path)
     md_path.write_text(to_markdown(run, command), encoding="utf-8", newline="\n")
     return csv_path, md_path
+
+
+SWEEP_COLUMNS = [
+    "test_set",
+    "original_bytes",
+    "chunk_size",
+    "batch_size",
+    "threads",
+    "compressed_bytes",
+    "bits_per_byte",
+    "compress_kb_s",
+    "decompress_kb_s",
+]
+
+
+def run_chunk_sweep(
+    model,
+    name: str,
+    data: bytes,
+    chunk_sizes: list[int],
+    batch_size: int = 64,
+    threads: int = 1,
+    say: Callable[[str], None] = print,
+) -> list[dict]:
+    """Compress the same bytes at several chunk sizes; one row per size.
+
+    Small chunks mean more chunks side by side (faster) and more bytes coded
+    with little context (worse ratio). This measures that trade-off.
+    """
+    from nc.codec import Codec
+
+    # One throwaway pass first, so the first size measured does not pay for start-up.
+    Codec(model, chunk_size=64, batch_size=batch_size, threads=threads).compress(
+        data[:256], verify=False
+    )
+    rows = []
+    for chunk_size in chunk_sizes:
+        codec = Codec(model, chunk_size=chunk_size, batch_size=batch_size, threads=threads)
+        packed, t_c = _best_time(lambda c=codec: c.compress(data, verify=False), 1)
+        unpacked, t_d = _best_time(lambda c=codec, p=packed: c.decompress(p), 1)
+        if unpacked != data:
+            raise RuntimeError(f"round trip failed at chunk size {chunk_size}")
+        row = {
+            "test_set": name,
+            "original_bytes": len(data),
+            "chunk_size": chunk_size,
+            "batch_size": batch_size,
+            "threads": threads,
+            "compressed_bytes": len(packed),
+            "bits_per_byte": f"{len(packed) * 8 / len(data):.4f}",
+            "compress_kb_s": f"{len(data) / 1e3 / t_c:.3f}",
+            "decompress_kb_s": f"{len(data) / 1e3 / t_d:.3f}",
+        }
+        say(f"chunk {chunk_size:>6}: {row['bits_per_byte']} bits/byte, {row['compress_kb_s']} KB/s")
+        rows.append(row)
+    return rows
+
+
+def write_sweep_csv(rows: list[dict], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=SWEEP_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)

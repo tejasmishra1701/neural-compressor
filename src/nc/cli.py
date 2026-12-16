@@ -222,5 +222,54 @@ def bench_command(
     typer.echo(f"wrote {csv_path} and {md_path}")
 
 
+@app.command("chunk-sweep")
+def chunk_sweep_command(
+    source: Path = typer.Argument(
+        ..., exists=True, dir_okay=False, help="File to take bytes from."
+    ),
+    model: Path = _MODEL_OPTION,
+    name: str = typer.Option(..., help="Label for these bytes, e.g. enwik8-test."),
+    start: int = typer.Option(0, help="Byte offset into the file."),
+    length: int = typer.Option(262144, help="Bytes to compress at each chunk size."),
+    sizes: str = typer.Option("256,1024,4096,16384", help="Chunk sizes, comma separated."),
+    batch_size: int = typer.Option(64),
+    threads: int = typer.Option(1),
+    out: Path = typer.Option(Path("results/chunk_size.csv"), help="CSV to write."),
+) -> None:
+    """Measure compression and speed at several chunk sizes on the same bytes."""
+    from nc.bench import run_chunk_sweep, write_sweep_csv
+    from nc.codec import load_model
+
+    data = source.read_bytes()[start : start + length]
+    rows = run_chunk_sweep(
+        load_model(model),
+        name,
+        data,
+        [int(s) for s in sizes.split(",")],
+        batch_size=batch_size,
+        threads=threads,
+        say=typer.echo,
+    )
+    write_sweep_csv(rows, out)
+    typer.echo(f"wrote {out}")
+
+
+@app.command("plots")
+def plots_command(
+    results: Path = typer.Option(Path("results"), help="Folder holding the CSVs and the plots."),
+    log: Path | None = typer.Option(
+        None, exists=True, dir_okay=False, help="A training log.csv to draw the loss curve from."
+    ),
+) -> None:
+    """Redraw every plot that has a CSV in the results folder."""
+    from nc.plots import make_all
+
+    made = make_all(results, log)
+    for path in made:
+        typer.echo(f"wrote {path}")
+    if not made:
+        typer.echo("nothing to draw: no CSVs found")
+
+
 if __name__ == "__main__":
     app()
