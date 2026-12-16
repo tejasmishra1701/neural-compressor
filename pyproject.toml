@@ -17,6 +17,8 @@ dev = [
     "hypothesis>=6",
     "ruff>=0.6",
     "pyright>=1.1",
+    "constriction>=0.5.0",
+    "numpy>=2.5.5",
 ]
 
 [build-system]
@@ -28,7 +30,8 @@ packages = ["src/nc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not slow'"
+markers = ["slow: takes over 10 seconds; run with: pytest -m slow"]
 
 [tool.ruff]
 line-length = 100
@@ -37,6 +40,10 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["SIM905"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.pyright]
 include = ["src", "tests"]
