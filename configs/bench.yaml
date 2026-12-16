@@ -1,0 +1,23 @@
+# The benchmark behind the headline table. Run: uv run nc bench configs/bench.yaml
+# Writes results/bench.csv and results/bench.md.
+name: bench
+out_dir: results
+
+# Weights from the Kaggle run. Without this file the neural rows are skipped
+# and the table says so.
+model: runs/small-en/final.pt
+chunk_size: 4096
+batch_size: 64
+threads: 6
+
+sets:
+  - name: enwik8-test
+    path: data/enwik8
+    start: 95000000
+    note: The standard enwik8 test split (last 5 MB). The model trained only on the first 90 MB.
+  - name: build-guide
+    path: docs/build-guide.md
+    note: Out of domain. English prose in Markdown, not Wikipedia markup.
+  - name: python-source
+    path: src/nc/train.py
+    note: Out of domain. Python source code.

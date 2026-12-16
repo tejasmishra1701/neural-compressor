@@ -8,6 +8,7 @@ dependencies = [
     "pyyaml>=6.0.5",
     "torch>=2.15.0",
     "typer>=0.12",
+    "zstandard>=0.26.0",
 ]
 
 [project.scripts]

@@ -208,5 +208,19 @@ def data_enwik8(
     typer.echo(f"{path}: {path.stat().st_size:,} bytes, checksum ok")
 
 
+@app.command("bench")
+def bench_command(
+    spec: Path = typer.Argument(..., exists=True, dir_okay=False, help="Benchmark spec (YAML)."),
+) -> None:
+    """Run every compressor on every test set in the spec; write a CSV and a Markdown table."""
+    from nc.bench import load_spec, run_bench, write_outputs
+
+    run = run_bench(load_spec(spec), say=typer.echo)
+    csv_path, md_path = write_outputs(run, f"uv run nc bench {spec.as_posix()}")
+    for note in run.skipped:
+        typer.echo(f"incomplete: {note}")
+    typer.echo(f"wrote {csv_path} and {md_path}")
+
+
 if __name__ == "__main__":
     app()
