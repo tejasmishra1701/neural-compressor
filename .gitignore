@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+dist/
+build/
+*.egg-info/
+
+# data, checkpoints and archives are never committed
+data/
+checkpoints/
+runs/
+*.pt
+*.onnx
+*.ncz
+
+.ipynb_checkpoints/
+.uv-python/
