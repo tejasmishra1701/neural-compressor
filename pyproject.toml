@@ -5,6 +5,7 @@ description = "A text compressor built from a small transformer language model a
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "matplotlib>=3.11.2",
     "pyyaml>=6.0.5",
     "torch>=2.15.0",
     "typer>=0.12",
