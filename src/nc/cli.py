@@ -79,3 +79,55 @@ def train_command(
             f"step {result.step}: val {result.val_bpb:.4f} bpb, "
             f"val(ema) {result.val_bpb_ema:.4f} bpb"
         )
+
+
+_MODEL_OPTION = typer.Option(
+    ..., "--model", "-m", exists=True, dir_okay=False, help="Model weights (final.pt)."
+)
+
+
+@app.command("compress")
+def compress_command(
+    source: Path = typer.Argument(..., exists=True, dir_okay=False, help="File to compress."),
+    dest: Path = typer.Argument(..., help="Archive to write."),
+    model: Path = _MODEL_OPTION,
+    verify: bool = typer.Option(True, help="Decode and compare before writing the archive."),
+) -> None:
+    """Compress a file with the neural model. Slow: one model pass per byte."""
+    from nc.codec import Codec, load_model
+
+    data = source.read_bytes()
+    codec = Codec(load_model(model))
+    start = time.perf_counter()
+    blob = codec.compress(data, verify=verify)
+    seconds = time.perf_counter() - start
+    dest.write_bytes(blob)
+    n = max(len(data), 1)
+    typer.echo(f"original     {len(data)} bytes")
+    typer.echo(f"compressed   {len(blob)} bytes  ({len(blob) * 8 / n:.4f} bits/byte)")
+    typer.echo(f"time         {seconds:.2f} s" + ("  (includes verification)" if verify else ""))
+    typer.echo(f"model        {codec.hash.hex()[:12]}")
+
+
+@app.command("decompress")
+def decompress_command(
+    source: Path = typer.Argument(..., exists=True, dir_okay=False, help="Archive to read."),
+    dest: Path = typer.Argument(..., help="File to write."),
+    model: Path = _MODEL_OPTION,
+) -> None:
+    """Decompress an archive. Needs the same model file that compressed it."""
+    from nc.codec import Codec, CodecError, load_model
+
+    codec = Codec(load_model(model))
+    start = time.perf_counter()
+    try:
+        data = codec.decompress(source.read_bytes())
+    except CodecError as err:
+        typer.echo(f"error: {err}", err=True)
+        raise typer.Exit(code=1) from err
+    dest.write_bytes(data)
+    typer.echo(f"wrote {len(data)} bytes in {time.perf_counter() - start:.2f} s")
+
+
+if __name__ == "__main__":
+    app()
