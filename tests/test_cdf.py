@@ -5,7 +5,7 @@ import torch
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from nc.cdf import TOTAL, logits_to_cum, symbol_bits
+from nc.cdf import TOTAL, logits_to_cum, logits_to_cum_batch, symbol_bits
 
 
 def check_table(cum: list[int]) -> None:
@@ -91,3 +91,21 @@ def test_bad_inputs_are_rejected() -> None:
 @settings(max_examples=200, deadline=None)
 def test_any_finite_logits_give_a_valid_table(values: list[float]) -> None:
     check_table(logits_to_cum(torch.tensor(values, dtype=torch.float32)))
+
+
+def test_batch_gives_a_valid_table_per_row_matching_the_single_version() -> None:
+    torch.manual_seed(3)
+    logits = torch.randn(7, 256) * 4
+    logits[2] = 0.0  # a uniform row among the others
+    tables = logits_to_cum_batch(logits)
+    assert len(tables) == 7
+    for row, table in zip(logits, tables, strict=True):
+        check_table(table)
+        assert table == logits_to_cum(row)
+
+
+def test_batch_rejects_wrong_shapes() -> None:
+    with pytest.raises(ValueError):
+        logits_to_cum_batch(torch.zeros(256))
+    with pytest.raises(ValueError):
+        logits_to_cum_batch(torch.zeros(2, 255))

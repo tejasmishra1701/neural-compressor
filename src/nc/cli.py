@@ -1,6 +1,7 @@
 """Command-line entry point. Commands are added as each phase lands."""
 
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import typer
@@ -92,25 +93,62 @@ _MODEL_OPTION = typer.Option(
 )
 
 
+def _progress_printer(total: int, passes: int) -> Callable[[int], None]:
+    """Print a progress line to stderr at most every two seconds."""
+    done = 0
+    start = last = time.perf_counter()
+    goal = max(total * passes, 1)
+
+    def report(count: int) -> None:
+        nonlocal done, last
+        done += count
+        now = time.perf_counter()
+        if now - last >= 2.0:
+            last = now
+            rate = done / (now - start)
+            left = (goal - done) / rate if rate > 0 else 0.0
+            typer.echo(
+                f"  {100 * done / goal:5.1f}%  {rate:,.0f} bytes/s  about {left:,.0f} s left",
+                err=True,
+            )
+
+    return report
+
+
 @app.command("compress")
 def compress_command(
     source: Path = typer.Argument(..., exists=True, dir_okay=False, help="File to compress."),
     dest: Path = typer.Argument(..., help="Archive to write."),
     model: Path = _MODEL_OPTION,
     verify: bool = typer.Option(True, help="Decode and compare before writing the archive."),
+    chunk_size: int = typer.Option(
+        4096, help="Bytes per chunk. Larger compresses better; smaller parallelises better."
+    ),
+    batch_size: int = typer.Option(64, help="Chunks advanced together per model call."),
+    threads: int = typer.Option(
+        1, help="CPU threads. More is faster; decoding reuses this count from the archive."
+    ),
 ) -> None:
-    """Compress a file with the neural model. Slow: one model pass per byte."""
-    from nc.codec import Codec, load_model
+    """Compress a file with the neural model."""
+    from nc.codec import Codec, load_model, read_header
 
     data = source.read_bytes()
-    codec = Codec(load_model(model))
+    codec = Codec(load_model(model), chunk_size=chunk_size, batch_size=batch_size, threads=threads)
     start = time.perf_counter()
-    blob = codec.compress(data, verify=verify)
+    blob = codec.compress(
+        data, verify=verify, progress=_progress_printer(len(data), 2 if verify else 1)
+    )
     seconds = time.perf_counter() - start
     dest.write_bytes(blob)
     n = max(len(data), 1)
+    info = read_header(blob)
     typer.echo(f"original     {len(data)} bytes")
     typer.echo(f"compressed   {len(blob)} bytes  ({len(blob) * 8 / n:.4f} bits/byte)")
+    typer.echo(
+        f"  of which   {info.payload_size} coded data, "
+        f"{len(blob) - info.payload_size} header, chunk table and checksum"
+    )
+    typer.echo(f"chunks       {len(info.chunk_payload_sizes)} of up to {chunk_size} bytes")
     typer.echo(f"time         {seconds:.2f} s" + ("  (includes verification)" if verify else ""))
     typer.echo(f"model        {codec.hash.hex()[:12]}")
 
@@ -122,12 +160,13 @@ def decompress_command(
     model: Path = _MODEL_OPTION,
 ) -> None:
     """Decompress an archive. Needs the same model file that compressed it."""
-    from nc.codec import Codec, CodecError, load_model
+    from nc.codec import Codec, CodecError, load_model, read_header
 
     codec = Codec(load_model(model))
+    blob = source.read_bytes()
     start = time.perf_counter()
     try:
-        data = codec.decompress(source.read_bytes())
+        data = codec.decompress(blob, progress=_progress_printer(read_header(blob).length, 1))
     except CodecError as err:
         typer.echo(f"error: {err}", err=True)
         raise typer.Exit(code=1) from err

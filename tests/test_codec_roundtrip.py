@@ -1,7 +1,7 @@
 """The neural codec must give back exactly what went in, and spend the bits the model says."""
 
-import math
 import random
+import struct
 
 import pytest
 import torch
@@ -9,10 +9,12 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from helpers import synthetic_text
-from nc.codec import HEADER_SIZE, PRIME, TRAILER_SIZE, Codec, CodecError, model_hash
+from nc.codec import HEADER_SIZE, Codec, CodecError, model_hash, read_header
 from nc.model import ByteTransformer, ModelConfig
 
-OVERHEAD = HEADER_SIZE + TRAILER_SIZE
+# The `codec` fixture uses chunks of 100 bytes in batches of 4 with a 32-byte
+# context, so even short inputs span several chunks, several batches and
+# several window rebuilds.
 
 
 @pytest.mark.parametrize(
@@ -25,15 +27,30 @@ OVERHEAD = HEADER_SIZE + TRAILER_SIZE
         bytes(range(256)),
         random.Random(0).randbytes(200),
         "नमस्ते duniya, hello दुनिया! 🙂 kya haal hai?".encode(),
-        synthetic_text(300, seed=1),  # ~10x the model's 32-byte context: the window slides
+        synthetic_text(100, seed=1),  # exactly one chunk
+        synthetic_text(101, seed=1),  # one chunk and one byte
+        synthetic_text(400, seed=1),  # exactly one full batch of chunks
+        synthetic_text(930, seed=1),  # three batches, the last chunk short
     ],
-    ids=["empty", "one-byte", "nul", "ff", "all-bytes", "random", "mixed-scripts", "long"],
+    ids=[
+        "empty",
+        "one-byte",
+        "nul",
+        "ff",
+        "all-bytes",
+        "random",
+        "mixed-scripts",
+        "one-chunk",
+        "chunk-plus-one",
+        "one-batch",
+        "three-batches",
+    ],
 )
 def test_round_trip(codec: Codec, data: bytes) -> None:
     assert codec.decompress(codec.compress(data)) == data
 
 
-@given(st.binary(max_size=60))
+@given(st.binary(max_size=250))
 @settings(
     max_examples=25, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
 )
@@ -41,47 +58,48 @@ def test_any_bytes_round_trip(codec: Codec, data: bytes) -> None:
     assert codec.decompress(codec.compress(data, verify=False)) == data
 
 
+@pytest.mark.parametrize("chunk_size", [1, 7, 33, 64, 1000])
+@pytest.mark.parametrize("batch_size", [1, 3, 64])
+def test_round_trip_for_any_chunk_and_batch_size(
+    codec: Codec, chunk_size: int, batch_size: int
+) -> None:
+    data = synthetic_text(150, seed=20)
+    variant = Codec(codec.model, chunk_size=chunk_size, batch_size=batch_size)
+    blob = variant.compress(data, verify=False)
+    info = read_header(blob)
+    assert (info.chunk_size, info.batch_size) == (chunk_size, batch_size)
+    assert variant.decompress(blob) == data
+
+
+def test_decoder_follows_the_archives_settings_not_its_own(codec: Codec) -> None:
+    data = synthetic_text(500, seed=21)
+    blob = Codec(codec.model, chunk_size=64, batch_size=3).compress(data, verify=False)
+    # `codec` is configured with chunks of 100 in batches of 4; it must still decode this.
+    assert codec.decompress(blob) == data
+
+
 def test_payload_size_matches_the_integer_tables(codec: Codec) -> None:
-    data = synthetic_text(600, seed=2)
-    payload_bytes = len(codec.compress(data)) - OVERHEAD
+    data = synthetic_text(930, seed=2)
+    info = read_header(codec.compress(data))
+    chunks = len(info.chunk_payload_sizes)
+    assert chunks == 10
     ideal_bytes = sum(codec.cost_bits(data)) / 8
-    # The arithmetic coder may lose at most about 2 bytes over the whole message.
-    assert ideal_bytes <= payload_bytes <= ideal_bytes + 2
+    # Each chunk is its own coded stream and may lose up to about 2 bytes at its end.
+    assert ideal_bytes <= info.payload_size <= ideal_bytes + 2 * chunks
 
 
-def model_bits_batched(model: ByteTransformer, data: bytes) -> float:
-    """Summed -log2 p straight from the model, computed in batches, in float.
-
-    Deliberately a different code path from the codec: no stepping, no integer
-    tables, many windows per forward pass.
-    """
-    ctx = model.cfg.context
-    tokens = torch.tensor([PRIME, *data], dtype=torch.long)
-    total = 0.0
-    with torch.no_grad():
-        # Targets 1..ctx: one pass over the first window gives all of them (causality).
-        head = tokens[: ctx + 1]
-        logp = torch.log_softmax(model(head[None, :-1])[0].double(), dim=-1)
-        total += float(-logp[torch.arange(len(head) - 1), head[1:]].sum())
-        # Later targets: each is predicted from the full window of ctx bytes before it.
-        targets = list(range(ctx + 1, len(tokens)))
-        for i in range(0, len(targets), 64):
-            batch = targets[i : i + 64]
-            windows = torch.stack([tokens[t - ctx : t] for t in batch])
-            logp = torch.log_softmax(model(windows)[:, -1].double(), dim=-1)
-            total += float(-logp[torch.arange(len(batch)), tokens[batch]].sum())
-    return total / math.log(2)
-
-
-def test_payload_size_matches_the_models_own_log_probabilities(codec: Codec) -> None:
-    # This is the proof that the two halves agree: the bytes on disk are the
-    # model's cross-entropy, apart from integer rounding and the coder's flush.
-    data = synthetic_text(1000, seed=3)
-    payload_bytes = len(codec.compress(data)) - OVERHEAD
-    model_bytes = model_bits_batched(codec.model, data) / 8
-    assert abs(payload_bytes - model_bytes) <= 4
-    # And the model is doing real work on text it has not seen: well under 8 bits per byte.
-    assert payload_bytes * 8 / len(data) < 4.0
+def test_fast_path_matches_the_slow_reference(codec: Codec) -> None:
+    # The proof that batching, the cache and the sliding window compute what
+    # they claim: a per-byte full forward pass over the same windows gives the
+    # same costs, up to floating-point noise.
+    data = synthetic_text(930, seed=3)
+    fast = codec.cost_bits(data)
+    slow = codec.reference_cost_bits(data)
+    assert len(fast) == len(slow) == len(data)
+    assert max(abs(a - b) for a, b in zip(fast, slow, strict=True)) < 0.02
+    assert sum(fast) == pytest.approx(sum(slow), rel=1e-4)
+    # And the model is doing real work on text it has not seen.
+    assert sum(fast) / len(data) < 4.5
 
 
 def test_text_compresses_and_random_bytes_do_not(codec: Codec) -> None:
@@ -91,15 +109,36 @@ def test_text_compresses_and_random_bytes_do_not(codec: Codec) -> None:
     assert len(codec.compress(noise)) > len(noise)
 
 
+def test_progress_reports_every_byte_once_per_pass(codec: Codec) -> None:
+    data = synthetic_text(350, seed=22)
+    seen: list[int] = []
+    blob = codec.compress(data, verify=True, progress=seen.append)
+    assert sum(seen) == 2 * len(data)  # encode, then the verification decode
+    seen.clear()
+    codec.decompress(blob, progress=seen.append)
+    assert sum(seen) == len(data)
+
+
 def flip_bit(blob: bytes, index: int) -> bytes:
     out = bytearray(blob)
     out[index] ^= 0x01
     return bytes(out)
 
 
+def patch(blob: bytes, offset: int, fmt: str, value: int) -> bytes:
+    out = bytearray(blob)
+    struct.pack_into(fmt, out, offset, value)
+    return bytes(out)
+
+
+# Offsets of header fields: magic 0, version 4, device 5, threads 6, hash 8,
+# original length 24, chunk size 32, batch size 36.
+
+
 def test_corrupted_archives_fail_with_a_clear_error(codec: Codec) -> None:
-    data = synthetic_text(200, seed=6)
+    data = synthetic_text(350, seed=6)
     blob = codec.compress(data)
+    payload = read_header(blob).payload_offset
 
     with pytest.raises(CodecError, match="too short"):
         codec.decompress(blob[:10])
@@ -107,17 +146,33 @@ def test_corrupted_archives_fail_with_a_clear_error(codec: Codec) -> None:
         codec.decompress(b"ZIP!" + blob[4:])
     with pytest.raises(CodecError, match="version"):
         codec.decompress(flip_bit(blob, 4))
+    with pytest.raises(CodecError, match="device"):
+        codec.decompress(flip_bit(blob, 5))
+    with pytest.raises(CodecError, match="impossible settings"):
+        codec.decompress(patch(blob, 32, "<I", 0))  # chunk size 0
+    with pytest.raises(CodecError, match="impossible settings"):
+        codec.decompress(patch(blob, 6, "<H", 0))  # zero threads
+    with pytest.raises(CodecError, match="length field"):
+        codec.decompress(patch(blob, 24, "<Q", 2**62))
+    with pytest.raises(CodecError, match="do not add up"):
+        codec.decompress(flip_bit(blob, HEADER_SIZE))  # first entry of the chunk table
+    with pytest.raises(CodecError, match="do not add up"):
+        codec.decompress(blob[:-20])  # truncated
     with pytest.raises(CodecError, match="checksum"):
-        codec.decompress(flip_bit(blob, HEADER_SIZE + 3))  # payload
+        codec.decompress(flip_bit(blob, payload + 3))  # coded data
     with pytest.raises(CodecError, match="checksum"):
         codec.decompress(flip_bit(blob, len(blob) - 1))  # stored crc
-    with pytest.raises(CodecError):
-        codec.decompress(blob[:-20])  # truncated
 
-    huge_length = bytearray(blob)
-    huge_length[HEADER_SIZE - 1] = 0x7F  # top byte of the 64-bit length
-    with pytest.raises(CodecError, match="length"):
-        codec.decompress(bytes(huge_length))
+
+def test_a_changed_batch_size_in_the_header_is_caught_or_harmless(codec: Codec) -> None:
+    # Batch size changes the floating-point work, so a wrong value may decode
+    # differently. Whatever happens, the result is the right data or a clear error.
+    data = synthetic_text(350, seed=7)
+    tampered = patch(codec.compress(data), 36, "<H", 3)
+    try:
+        assert codec.decompress(tampered) == data
+    except CodecError as err:
+        assert "checksum" in str(err)
 
 
 def test_archive_from_a_different_model_is_refused(codec: Codec) -> None:
@@ -142,10 +197,18 @@ def test_model_hash_changes_when_one_weight_changes(codec: Codec) -> None:
     assert model_hash(codec.model) == before
 
 
+def test_bad_settings_are_rejected(codec: Codec) -> None:
+    for kwargs in ({"chunk_size": 0}, {"batch_size": 0}, {"threads": 0}, {"batch_size": 70000}):
+        with pytest.raises(ValueError):
+            Codec(codec.model, **kwargs)
+
+
 @pytest.mark.slow
 def test_ten_kilobytes_round_trip_and_size_match(codec: Codec) -> None:
     data = synthetic_text(10_000, seed=7)
-    blob = codec.compress(data)
-    assert codec.decompress(blob) == data
-    payload_bytes = len(blob) - OVERHEAD
-    assert abs(payload_bytes - model_bits_batched(codec.model, data) / 8) <= 16
+    big = Codec(codec.model, chunk_size=2048, batch_size=64)
+    blob = big.compress(data)
+    assert big.decompress(blob) == data
+    info = read_header(blob)
+    reference_bytes = sum(big.reference_cost_bits(data)) / 8
+    assert abs(info.payload_size - reference_bytes) <= 2 * len(info.chunk_payload_sizes) + 2

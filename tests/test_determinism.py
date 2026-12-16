@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from helpers import synthetic_text
 from nc.cli import app
-from nc.codec import Codec, load_model
+from nc.codec import Codec, load_model, read_header
 
 
 def test_ten_compressions_give_identical_archives(codec: Codec) -> None:
@@ -37,12 +37,22 @@ def test_result_does_not_depend_on_the_callers_thread_setting(codec: Codec) -> N
     assert codec.decompress(four) == data
 
 
+def test_a_multi_threaded_archive_records_its_thread_count_and_round_trips(codec: Codec) -> None:
+    data = synthetic_text(400, seed=15)
+    threaded = Codec(codec.model, chunk_size=100, batch_size=4, threads=2)
+    blob = threaded.compress(data)  # verify-on-write is the real guard for threads > 1
+    assert read_header(blob).threads == 2
+    assert threaded.compress(data, verify=False) == blob
+    # Decoded by a codec configured for one thread: it must switch to the archive's two.
+    assert codec.decompress(blob) == data
+
+
 def test_a_freshly_loaded_model_decodes_an_older_instances_archive(
     codec: Codec, trained_model_path: Path
 ) -> None:
     data = synthetic_text(200, seed=12)
     blob = codec.compress(data, verify=False)
-    fresh = Codec(load_model(trained_model_path))
+    fresh = Codec(load_model(trained_model_path), chunk_size=100, batch_size=4)
     assert fresh.hash == codec.hash
     assert fresh.decompress(blob) == data
     assert fresh.compress(data, verify=False) == blob
@@ -87,7 +97,7 @@ def test_cli_reports_a_damaged_archive_without_writing_output(
     assert runner.invoke(app, ["compress", str(source), str(archive), "-m", model]).exit_code == 0
 
     damaged = bytearray(archive.read_bytes())
-    damaged[40] ^= 0xFF
+    damaged[-10] ^= 0xFF  # inside the coded data of the last chunk
     archive.write_bytes(bytes(damaged))
     out = tmp_path / "out.txt"
     result = runner.invoke(app, ["decompress", str(archive), str(out), "-m", model])

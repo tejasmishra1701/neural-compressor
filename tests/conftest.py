@@ -40,4 +40,5 @@ def trained_model_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="session")
 def codec(trained_model_path: Path) -> Codec:
-    return Codec(load_model(trained_model_path))
+    # Small chunks and batches so short test inputs exercise every code path.
+    return Codec(load_model(trained_model_path), chunk_size=100, batch_size=4)
