@@ -59,3 +59,23 @@ def order0_stats(
     typer.echo(f"round trip      {'ok' if ok else 'FAILED'}")
     if not ok:
         raise typer.Exit(code=1)
+
+
+@app.command("train")
+def train_command(
+    config: Path = typer.Argument(..., exists=True, dir_okay=False, help="YAML config file."),
+    resume: bool = typer.Option(True, help="Continue from the run's latest checkpoint if any."),
+    max_minutes: float | None = typer.Option(
+        None, help="Stop with a checkpoint after this many minutes (for session limits)."
+    ),
+) -> None:
+    """Train a model from a config file, checkpointing so the run can be resumed."""
+    # Imported here so commands that need no model do not pay for loading PyTorch.
+    from nc.train import load_config, train
+
+    result = train(load_config(config), resume=resume, max_minutes=max_minutes)
+    if result.val_bpb is not None and result.val_bpb_ema is not None:
+        typer.echo(
+            f"step {result.step}: val {result.val_bpb:.4f} bpb, "
+            f"val(ema) {result.val_bpb_ema:.4f} bpb"
+        )

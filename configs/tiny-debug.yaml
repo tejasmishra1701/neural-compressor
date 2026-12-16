@@ -1,0 +1,27 @@
+# Debug run: proves the training loop works by memorising one small file.
+# Two to three minutes on a laptop CPU. Run: uv run nc train configs/tiny-debug.yaml
+name: tiny-debug
+data_path: docs/build-guide.md
+
+# Overfitting check: no held-out split, so evaluation is on the training bytes.
+val_fraction: 0.0
+test_fraction: 0.0
+
+model:
+  n_layers: 2
+  d_model: 64
+  n_heads: 2
+  context: 128
+  dropout: 0.0
+
+batch_size: 32
+max_steps: 3000
+lr: 3.0e-3
+log_interval: 250
+eval_interval: 500
+eval_batches: 20
+checkpoint_interval: 1000
+
+seed: 0
+amp: false
+device: cpu
