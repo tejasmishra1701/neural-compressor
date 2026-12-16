@@ -1,0 +1,5 @@
+test_set,original_bytes,chunk_size,batch_size,threads,compressed_bytes,bits_per_byte,compress_kb_s,decompress_kb_s
+enwik8-test,262144,256,64,6,50172,1.5311,5.564,5.405
+enwik8-test,262144,1024,64,6,41791,1.2754,3.580,3.564
+enwik8-test,262144,4096,64,6,39693,1.2113,3.106,3.126
+enwik8-test,262144,16384,64,6,39150,1.1948,2.055,2.063
