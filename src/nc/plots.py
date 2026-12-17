@@ -16,8 +16,6 @@ matplotlib.use("Agg")  # draw to files; no window needed
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.axes import Axes  # noqa: E402
 
-from nc.bench import NEURAL  # noqa: E402
-
 SURFACE = "#ffffff"
 TEXT = "#191919"
 TEXT_SECONDARY = "#666666"
@@ -109,7 +107,8 @@ def plot_bench(bench_csv: Path, out: Path) -> Path:
         )
         labels = [r["compressor"] for r in group]
         values = [float(r["bits_per_byte"]) for r in group]
-        colors = [SERIES_1 if label == NEURAL else NEUTRAL for label in labels]
+        # Rows with a model file to count are this project's; the rest are context.
+        colors = [SERIES_1 if r["with_model_bytes"] else NEUTRAL for r in group]
         _style(ax)
         ax.barh(labels, values, color=colors, height=0.62)
         ax.invert_yaxis()

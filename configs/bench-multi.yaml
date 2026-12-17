@@ -4,7 +4,11 @@
 name: bench-multi
 out_dir: results
 
-model: runs/small-multi/final.pt
+# Both models on the same bytes: what does training on three languages buy,
+# and what does it cost on English?
+models:
+  nc small-en (English only): runs/small-en/final.pt
+  nc small-multi (three languages): runs/small-multi/final.pt
 chunk_size: 4096
 batch_size: 64
 threads: 6

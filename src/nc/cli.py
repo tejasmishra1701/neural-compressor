@@ -233,7 +233,10 @@ def bench_command(
     """Run every compressor on every test set in the spec; write a CSV and a Markdown table."""
     from nc.bench import load_spec, run_bench, write_outputs
 
-    run = run_bench(load_spec(spec), say=typer.echo)
+    loaded = load_spec(spec)
+    # Neural measurements take up to an hour each; keep them between runs.
+    cache = Path(loaded.out_dir) / f"{loaded.name}.neural.json"
+    run = run_bench(loaded, say=typer.echo, cache_path=cache)
     csv_path, md_path = write_outputs(run, f"uv run nc bench {spec.as_posix()}")
     for note in run.skipped:
         typer.echo(f"incomplete: {note}")

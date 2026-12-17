@@ -15,6 +15,8 @@ Rules this file enforces (build guide, section 7):
 import bz2
 import csv
 import gzip
+import hashlib
+import json
 import lzma
 import platform
 import time
@@ -47,6 +49,9 @@ class DataSet:
 class BenchSpec:
     sets: list[DataSet]
     model: str | None = None  # path to final.pt; the neural rows are skipped without it
+    # Several models in one table, as label -> path. `model` alone is the same
+    # as one entry labelled "nc (this project)".
+    models: dict[str, str] = field(default_factory=dict)
     chunk_size: int = 4096
     batch_size: int = 64
     threads: int = 1
@@ -59,7 +64,10 @@ def load_spec(path: str | Path) -> BenchSpec:
     sets = [DataSet(**s) for s in raw.pop("sets", [])]
     if not sets:
         raise ValueError("benchmark spec lists no test sets")
-    return BenchSpec(sets=sets, **raw)
+    spec = BenchSpec(sets=sets, **raw)
+    if spec.model is not None and spec.models:
+        raise ValueError("give either model or models in a benchmark spec, not both")
+    return spec
 
 
 @dataclass
@@ -133,15 +141,43 @@ def run_baselines(name: str, data: bytes, repeats: int = 3) -> list[Result]:
     return results
 
 
-def run_neural(name: str, data: bytes, codec, model_bytes: int) -> Result:
-    """Time the neural codec once each way (it is far too slow to repeat)."""
-    # verify=False: the decompress below is the round-trip check, timed separately.
-    packed, t_c = _best_time(lambda: codec.compress(data, verify=False), 1)
-    unpacked, t_d = _best_time(lambda: codec.decompress(packed), 1)
-    if unpacked != data:
-        raise RuntimeError(f"{NEURAL} failed to round-trip {name}")
-    result = _result(name, NEURAL, data, packed, t_c, t_d)
-    result.with_model_bytes = len(packed) + model_bytes
+def run_neural(
+    name: str, data: bytes, codec, model_bytes: int, label: str = NEURAL, cache: dict | None = None
+) -> Result:
+    """Time the neural codec once each way (it is far too slow to repeat).
+
+    With a cache, a measurement already made for exactly these bytes, this
+    model and these settings is reused instead of spending an hour again.
+    """
+    key = ":".join(
+        [
+            codec.hash.hex(),
+            hashlib.sha256(data).hexdigest(),
+            str(codec.chunk_size),
+            str(codec.batch_size),
+            str(codec.threads),
+        ]
+    )
+    if cache is not None and key in cache:
+        size, t_c, t_d = cache[key]["bytes"], cache[key]["compress_s"], cache[key]["decompress_s"]
+    else:
+        # verify=False: the decompress below is the round-trip check, timed separately.
+        packed, t_c = _best_time(lambda: codec.compress(data, verify=False), 1)
+        unpacked, t_d = _best_time(lambda: codec.decompress(packed), 1)
+        if unpacked != data:
+            raise RuntimeError(f"{label} failed to round-trip {name}")
+        size = len(packed)
+        if cache is not None:
+            cache[key] = {
+                "test_set": name,
+                "model": label,
+                "bytes": size,
+                "compress_s": t_c,
+                "decompress_s": t_d,
+                "measured": date.today().isoformat(),
+            }
+    result = _result(name, label, data, b"\0" * size, t_c, t_d)
+    result.with_model_bytes = size + model_bytes
     return result
 
 
@@ -156,38 +192,69 @@ def break_even_bytes(neural: Result, other: Result, model_bytes: int) -> float |
 
 
 @dataclass
+class ModelInfo:
+    label: str
+    path: str
+    bytes: int
+    hash: str
+    parameters: int
+
+
+@dataclass
 class BenchRun:
     spec: BenchSpec
     results: list[Result]
-    model_bytes: int | None = None
-    model_hash: str | None = None
-    model_parameters: int | None = None
+    models: list[ModelInfo] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)  # human-readable notes
+
+    @property
+    def model_bytes(self) -> int | None:
+        return self.models[0].bytes if self.models else None
+
+    def is_neural(self, result: Result) -> bool:
+        return result.with_model_bytes is not None
 
 
 def run_bench(
-    spec: BenchSpec, root: Path = Path("."), say: Callable[[str], None] = print
+    spec: BenchSpec,
+    root: Path = Path("."),
+    say: Callable[[str], None] = print,
+    cache_path: Path | None = None,
 ) -> BenchRun:
+    """Measure everything in the spec. `cache_path` keeps neural measurements
+    between runs (see run_neural); it is rewritten after every new one."""
     run = BenchRun(spec=spec, results=[])
-    codec = None
-    if spec.model is None:
+    wanted = dict(spec.models) if spec.models else ({NEURAL: spec.model} if spec.model else {})
+    codecs = []
+    if not wanted:
         run.skipped.append("no model given in the spec: neural rows not measured")
-    elif not (root / spec.model).exists():
-        run.skipped.append(f"model file {spec.model} not found: neural rows not measured")
-    else:
+    for label, path in wanted.items():
+        model_path = root / path
+        if not model_path.exists():
+            run.skipped.append(f"model file {path} not found: {label} rows not measured")
+            continue
         # Imported here so a baselines-only benchmark does not load PyTorch.
         from nc.codec import Codec, load_model
 
-        model_path = root / spec.model
         codec = Codec(
             load_model(model_path),
             chunk_size=spec.chunk_size,
             batch_size=spec.batch_size,
             threads=spec.threads,
         )
-        run.model_bytes = model_path.stat().st_size
-        run.model_hash = codec.hash.hex()[:12]
-        run.model_parameters = codec.model.num_parameters()
+        info = ModelInfo(
+            label=label,
+            path=path,
+            bytes=model_path.stat().st_size,
+            hash=codec.hash.hex()[:12],
+            parameters=codec.model.num_parameters(),
+        )
+        run.models.append(info)
+        codecs.append((info, codec))
+
+    cache: dict | None = None
+    if cache_path is not None:
+        cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
 
     for test_set in spec.sets:
         data = test_set.load(root)
@@ -195,9 +262,17 @@ def run_bench(
             raise ValueError(f"test set {test_set.name} is empty")
         say(f"{test_set.name}: {len(data):,} bytes")
         run.results += run_baselines(test_set.name, data)
-        if codec is not None and run.model_bytes is not None:
-            say(f"  {NEURAL} ...")
-            run.results.append(run_neural(test_set.name, data, codec, run.model_bytes))
+        for info, codec in codecs:
+            say(f"  {info.label} ...")
+            before = len(cache) if cache is not None else 0
+            run.results.append(
+                run_neural(test_set.name, data, codec, info.bytes, info.label, cache)
+            )
+            if cache is not None and cache_path is not None and len(cache) != before:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                cache_path.write_text(
+                    json.dumps(cache, indent=2) + "\n", encoding="utf-8", newline="\n"
+                )
     return run
 
 
@@ -233,13 +308,17 @@ def to_markdown(run: BenchRun, command: str) -> str:
         f"- Machine: {platform.processor() or platform.machine()}, {platform.system()}",
         "- Baselines: Python `gzip`, `bz2`, `lzma` and `zstandard`, fastest of 3 runs.",
     ]
-    if run.model_hash is not None and run.model_bytes is not None:
+    for m in run.models:
+        lines.append(
+            f"- Neural model {m.label}: `{m.path}`, {m.parameters:,} parameters, "
+            f"{m.bytes:,} bytes on disk, hash `{m.hash}`."
+        )
+    if run.models:
         lines += [
-            f"- Neural model: `{spec.model}`, {run.model_parameters:,} parameters, "
-            f"{run.model_bytes:,} bytes on disk, hash `{run.model_hash}`.",
             f"- Neural settings: chunk {spec.chunk_size}, batch {spec.batch_size}, "
-            f"{spec.threads} thread(s), CPU, timed once.",
-            "- Neural archives decode only with that model file, on the machine that made them.",
+            f"{spec.threads} thread(s), CPU, timed once. A measurement is kept and reused "
+            "while the bytes, the model and these settings stay the same.",
+            "- Neural archives decode only with their model file, on the machine that made them.",
         ]
     for note in run.skipped:
         lines.append(f"- **Incomplete:** {note}.")
@@ -264,16 +343,13 @@ def to_markdown(run: BenchRun, command: str) -> str:
                 f"| {r.compressor} | {r.compressed_bytes:,} | {r.bits_per_byte:.3f} | "
                 f"{_speed(r.compress_mb_s)} | {_speed(r.decompress_mb_s)} |"
             )
-        neural = next((r for r in rows if r.compressor == NEURAL), None)
-        if neural is not None and run.model_bytes is not None:
-            best_other = min(
-                (r for r in rows if r.compressor != NEURAL), key=lambda r: r.compressed_bytes
-            )
-            lines += [
-                "",
-                f"Counting the model file, the neural result is {neural.with_model_bytes:,} bytes.",
-            ]
-            point = break_even_bytes(neural, best_other, run.model_bytes)
+        others = [r for r in rows if not run.is_neural(r)]
+        best_other = min(others, key=lambda r: r.compressed_bytes)
+        sizes = {m.label: m.bytes for m in run.models}
+        for neural in (r for r in rows if run.is_neural(r)):
+            who = neural.compressor if spec.models else "the neural result"
+            lines += ["", f"Counting the model file, {who} is {neural.with_model_bytes:,} bytes."]
+            point = break_even_bytes(neural, best_other, sizes[neural.compressor])
             if point is None:
                 lines.append(
                     f"The best baseline ({best_other.compressor}) is smaller even without it."

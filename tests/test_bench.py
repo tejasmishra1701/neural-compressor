@@ -1,6 +1,7 @@
 """The benchmark must be fair (same bytes, verified round trips) and reproducible from a spec."""
 
 import csv
+import json
 import random
 from pathlib import Path
 
@@ -150,3 +151,43 @@ def test_shipped_spec_loads_and_uses_the_standard_test_split() -> None:
     enwik8 = next(s for s in spec.sets if s.name == "enwik8-test")
     # The last 5 MB of enwik8: bytes the model never trained or validated on.
     assert (enwik8.path, enwik8.start, enwik8.length) == ("data/enwik8", 95_000_000, None)
+
+
+def test_two_models_share_a_table_and_measurements_are_reused(
+    tmp_path: Path, trained_model_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = yaml.safe_load(write_spec(tmp_path, None).read_text(encoding="utf-8"))
+    raw["models"] = {"nc first": str(trained_model_path), "nc absent": "missing.pt"}
+    spec_path = tmp_path / "two.yaml"
+    spec_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cache = tmp_path / "out" / "t.neural.json"
+
+    run = run_bench(load_spec(spec_path), root=tmp_path, say=lambda _m: None, cache_path=cache)
+    assert [m.label for m in run.models] == ["nc first"]
+    assert any("nc absent rows not measured" in note for note in run.skipped)
+    first = {r.test_set: r for r in run.results if r.compressor == "nc first"}
+    assert set(first) == {"text-tail", "noise"}
+    assert len(json.loads(cache.read_text(encoding="utf-8"))) == 2
+
+    # A second run must not compress anything again: the codec is disabled.
+    from nc.codec import Codec
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("measured again instead of using the kept result")
+
+    monkeypatch.setattr(Codec, "compress", refuse)
+    again = run_bench(load_spec(spec_path), root=tmp_path, say=lambda _m: None, cache_path=cache)
+    for r in (r for r in again.results if r.compressor == "nc first"):
+        assert r.compressed_bytes == first[r.test_set].compressed_bytes
+        assert r.with_model_bytes == first[r.test_set].with_model_bytes
+    md = to_markdown(again, "cmd")
+    assert "Neural model nc first" in md and "Counting the model file, nc first is" in md
+
+
+def test_a_spec_cannot_give_both_model_and_models(tmp_path: Path) -> None:
+    raw = yaml.safe_load(write_spec(tmp_path, tmp_path / "m.pt").read_text(encoding="utf-8"))
+    raw["models"] = {"x": "y.pt"}
+    path = tmp_path / "both.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="not both"):
+        load_spec(path)
