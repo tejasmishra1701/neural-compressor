@@ -293,11 +293,16 @@ def plots_command(
     log: Path | None = typer.Option(
         None, exists=True, dir_okay=False, help="A training log.csv to draw the loss curve from."
     ),
+    references: bool = typer.Option(
+        True,
+        help="Draw gzip and xz on the main benchmark's English test set on the loss curve. "
+        "Leave them off for a run validated on other text.",
+    ),
 ) -> None:
     """Redraw every plot that has a CSV in the results folder."""
     from nc.plots import make_all
 
-    made = make_all(results, log)
+    made = make_all(results, log, references)
     for path in made:
         typer.echo(f"wrote {path}")
     if not made:

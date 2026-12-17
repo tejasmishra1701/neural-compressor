@@ -87,6 +87,33 @@ def test_make_all_draws_what_has_data_and_keeps_a_copy_of_the_log(tmp_path: Path
     assert (results / "loss_my-run.csv").read_text() == log.read_text()
 
 
+def test_loss_curve_reference_lines_can_be_left_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The reference lines come from the main benchmark's first test set (English).
+    # A run validated on other text must be able to leave them off.
+    import nc.plots
+
+    seen: list[dict[str, float] | None] = []
+
+    def fake(log_csv: Path, out: Path, title: str, references=None) -> Path:
+        seen.append(references)
+        return out
+
+    monkeypatch.setattr(nc.plots, "plot_loss_curve", fake)
+    results = tmp_path / "results"
+    write_bench(results / "bench.csv")
+    log = write_log(tmp_path / "runs" / "my-run" / "log.csv")
+    make_all(results, log)
+    make_all(results, log, references=False)
+    assert seen[0] and seen[1] == {}
+    result = CliRunner().invoke(
+        app, ["plots", "--results", str(results), "--log", str(log), "--no-references"]
+    )
+    assert result.exit_code == 0, result.output
+    assert seen[2] == {}
+
+
 def test_cli_plots_command(tmp_path: Path) -> None:
     results = tmp_path / "results"
     write_bench(results / "bench.csv")

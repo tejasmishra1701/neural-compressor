@@ -181,19 +181,25 @@ def plot_chunk_sweep(sweep_csv: Path, out: Path) -> Path:
     return _save(fig, out)
 
 
-def make_all(results: Path = Path("results"), log: Path | None = None) -> list[Path]:
+def make_all(
+    results: Path = Path("results"), log: Path | None = None, references: bool = True
+) -> list[Path]:
     """Draw every plot whose CSV exists. A training log, if given, is copied
-    into results/ first so the loss curve can be redrawn without the run folder."""
+    into results/ first so the loss curve can be redrawn without the run folder.
+
+    The loss curve's reference lines are gzip and xz on the main benchmark's first
+    test set (English). They only mean something for a run validated on the same
+    kind of text, so `references=False` leaves them off (e.g. for small-multi)."""
     made = []
-    references: dict[str, float] = {}
+    lines: dict[str, float] = {}
     bench_csv = results / "bench.csv"
     for table in sorted(results.glob("bench*.csv")):
         made.append(plot_bench(table, table.with_suffix(".png")))
-    if bench_csv.exists():
+    if references and bench_csv.exists():
         first_set = _read(bench_csv)[0]["test_set"]
         for r in _read(bench_csv):
             if r["test_set"] == first_set and r["compressor"] in ("gzip -9", "xz -9e"):
-                references[f"{r['compressor']} on {first_set}"] = float(r["bits_per_byte"])
+                lines[f"{r['compressor']} on {first_set}"] = float(r["bits_per_byte"])
     if (results / "chunk_size.csv").exists():
         made.append(plot_chunk_sweep(results / "chunk_size.csv", results / "chunk_size.png"))
     if log is not None:
@@ -206,7 +212,7 @@ def make_all(results: Path = Path("results"), log: Path | None = None) -> list[P
                 kept,
                 results / f"loss_{name}.png",
                 f"{name}: validation loss as a compression rate",
-                references,
+                lines,
             )
         )
     return made
