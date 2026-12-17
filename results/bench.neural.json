@@ -1,0 +1,34 @@
+{
+  "0cc605e2295a0efa624f3779fe13ee10:86f62c0adeb6c27763f308b8913bec743626421a4d2b4010f1e177a40eef7750:4096:64:6": {
+    "test_set": "english-test",
+    "model": "nc small-en (English only)",
+    "bytes": 796960,
+    "compress_s": 1876.9388451999985,
+    "decompress_s": 1974.2050092999998,
+    "measured": "2026-12-17"
+  },
+  "0cc605e2295a0efa624f3779fe13ee10:3eb28fb9133f0395e4e1f4f06c1a1600a8002288c6e09ac12072160653b4197c:4096:64:6": {
+    "test_set": "build-guide",
+    "model": "nc (this project)",
+    "bytes": 6652,
+    "compress_s": 23.318575400000555,
+    "decompress_s": 19.678159399991273,
+    "measured": "2026-12-17"
+  },
+  "0cc605e2295a0efa624f3779fe13ee10:ec5006ab5edb21cf0ee304712665ef03a8a96bc5ef2e8bb70877dca86973d79c:4096:64:6": {
+    "test_set": "novel",
+    "model": "nc (this project)",
+    "bytes": 170676,
+    "compress_s": 261.71855750000395,
+    "decompress_s": 257.24427170000854,
+    "measured": "2026-12-17"
+  },
+  "0cc605e2295a0efa624f3779fe13ee10:ae032a227b7213cd9da25797570e6866afd37263c3585d34e2a6742a8100e808:4096:64:6": {
+    "test_set": "python-source",
+    "model": "nc (this project)",
+    "bytes": 5892,
+    "compress_s": 19.777050300006522,
+    "decompress_s": 19.643389300006675,
+    "measured": "2026-12-17"
+  }
+}
