@@ -18,6 +18,9 @@ sets:
   - name: build-guide
     path: docs/build-guide.md
     note: Out of domain. English prose in Markdown, not Wikipedia markup.
+  - name: novel
+    path: data/pride-and-prejudice.txt
+    note: Out of domain. Pride and Prejudice (Project Gutenberg 1342), the book's text without Gutenberg's header and footer. Fetch it with uv run nc data novel.
   - name: python-source
     path: src/nc/train.py
     note: Out of domain. Python source code.

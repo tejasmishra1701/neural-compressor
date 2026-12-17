@@ -208,6 +208,18 @@ def data_enwik8(
     typer.echo(f"{path}: {path.stat().st_size:,} bytes, checksum ok")
 
 
+@data_app.command("novel")
+def data_novel(
+    dest: Path = typer.Option(Path("data"), help="Directory to put the novel in."),
+) -> None:
+    """Download Pride and Prejudice (Project Gutenberg, public domain) as an
+    out-of-domain test set; keeps the book's text and checks it."""
+    from nc.data import download_novel
+
+    path = download_novel(dest)
+    typer.echo(f"{path}: {path.stat().st_size:,} bytes, checksum ok")
+
+
 @data_app.command("multi")
 def data_multi(
     dest: Path = typer.Option(

@@ -191,3 +191,17 @@ def test_a_spec_cannot_give_both_model_and_models(tmp_path: Path) -> None:
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ValueError, match="not both"):
         load_spec(path)
+
+
+def test_a_long_neural_pass_reports_progress(codec) -> None:
+    from nc.bench import run_neural
+
+    data = synthetic_text(1500, seed=12)
+    messages: list[str] = []
+    result = run_neural("t", data, codec, 10, say=messages.append)
+    assert result.original_bytes == 1500
+    compress = [m for m in messages if "compress " in m and "decompress" not in m]
+    decompress = [m for m in messages if "decompress" in m]
+    assert compress[-1].strip().startswith("compress 100%")
+    assert decompress[-1].strip().startswith("decompress 100%")
+    assert 1 <= len(compress) <= 10 and "left" in compress[0]

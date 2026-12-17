@@ -93,6 +93,11 @@ def plot_bench(bench_csv: Path, out: Path) -> Path:
     if not rows:
         raise ValueError(f"{bench_csv} has no rows")
     sets = list(dict.fromkeys(r["test_set"] for r in rows))  # file order, no duplicates
+    # One colour per model, the same in every panel; at most two models.
+    models = list(dict.fromkeys(r["compressor"] for r in rows if r["with_model_bytes"]))
+    if len(models) > 2:
+        raise ValueError("the benchmark plot colours at most two models")
+    model_colors = dict(zip(models, (SERIES_1, SERIES_2), strict=False))
     most = max(sum(r["test_set"] == s for r in rows) for s in sets)
 
     fig, axes = plt.subplots(
@@ -108,7 +113,7 @@ def plot_bench(bench_csv: Path, out: Path) -> Path:
         labels = [r["compressor"] for r in group]
         values = [float(r["bits_per_byte"]) for r in group]
         # Rows with a model file to count are this project's; the rest are context.
-        colors = [SERIES_1 if r["with_model_bytes"] else NEUTRAL for r in group]
+        colors = [model_colors.get(r["compressor"], NEUTRAL) for r in group]
         _style(ax)
         ax.barh(labels, values, color=colors, height=0.62)
         ax.invert_yaxis()
@@ -182,8 +187,9 @@ def make_all(results: Path = Path("results"), log: Path | None = None) -> list[P
     made = []
     references: dict[str, float] = {}
     bench_csv = results / "bench.csv"
+    for table in sorted(results.glob("bench*.csv")):
+        made.append(plot_bench(table, table.with_suffix(".png")))
     if bench_csv.exists():
-        made.append(plot_bench(bench_csv, results / "bench.png"))
         first_set = _read(bench_csv)[0]["test_set"]
         for r in _read(bench_csv):
             if r["test_set"] == first_set and r["compressor"] in ("gzip -9", "xz -9e"):

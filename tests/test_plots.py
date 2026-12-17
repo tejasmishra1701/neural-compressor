@@ -95,3 +95,23 @@ def test_cli_plots_command(tmp_path: Path) -> None:
     assert is_png(results / "bench.png")
     empty = CliRunner().invoke(app, ["plots", "--results", str(tmp_path / "none")])
     assert empty.exit_code == 0 and "nothing to draw" in empty.output
+
+
+def test_bench_plot_colours_two_models_and_refuses_three(tmp_path: Path) -> None:
+    path = write_bench(tmp_path / "bench-two.csv")
+    with path.open("a", encoding="utf-8") as f:
+        f.write("wiki,1000,nc other model,200,1.6000,0.003,0.003,30000200\n")
+        f.write("code,500,nc other model,150,2.4000,0.003,0.003,30000150\n")
+    assert is_png(plot_bench(path, tmp_path / "two.png"))
+    with path.open("a", encoding="utf-8") as f:
+        f.write("code,500,nc third,140,2.2400,0.003,0.003,30000140\n")
+    with pytest.raises(ValueError, match="at most two"):
+        plot_bench(path, tmp_path / "three.png")
+
+
+def test_make_all_draws_every_benchmark_table(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    write_bench(results / "bench.csv")
+    write_bench(results / "bench-multi.csv")
+    made = make_all(results)
+    assert {p.name for p in made} == {"bench.png", "bench-multi.png"}

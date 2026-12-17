@@ -58,3 +58,17 @@ def test_batch_is_reproducible_from_the_generator_seed() -> None:
 def test_batch_rejects_data_shorter_than_one_crop() -> None:
     with pytest.raises(ValueError):
         get_batch(torch.zeros(16, dtype=torch.uint8), 1, 16, torch.Generator())
+
+
+def test_gutenberg_text_keeps_only_the_book() -> None:
+    from nc.data import gutenberg_text
+
+    raw = (
+        b"The Project Gutenberg eBook of X\r\nlicence text\r\n"
+        b"*** START OF THE PROJECT GUTENBERG EBOOK X ***\r\n\r\n\r\n"
+        b"Chapter 1\r\n\r\nIt is a truth.\r\n\r\n"
+        b"*** END OF THE PROJECT GUTENBERG EBOOK X ***\r\nmore licence\r\n"
+    )
+    assert gutenberg_text(raw) == b"Chapter 1\n\nIt is a truth.\n"
+    with pytest.raises(ValueError, match="markers"):
+        gutenberg_text(b"no markers here")

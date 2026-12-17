@@ -141,8 +141,33 @@ def run_baselines(name: str, data: bytes, repeats: int = 3) -> list[Result]:
     return results
 
 
+def _progress(say: Callable[[str], None], what: str, total: int) -> Callable[[int], None]:
+    """A codec progress callback that reports every tenth of the way, with an
+    estimate of the time left, so a long pass is not silent for an hour."""
+    start = time.perf_counter()
+    state = {"done": 0, "next": 1}
+
+    def report(n_bytes: int) -> None:
+        state["done"] += n_bytes
+        tenths = state["done"] * 10 // total
+        if tenths >= state["next"]:
+            elapsed = time.perf_counter() - start
+            left = elapsed * (total - state["done"]) / state["done"]
+            done = f"{tenths * 10}% after {elapsed / 60:.0f} min"
+            say(f"    {what} {done}, about {left / 60:.0f} min left")
+            state["next"] = tenths + 1
+
+    return report
+
+
 def run_neural(
-    name: str, data: bytes, codec, model_bytes: int, label: str = NEURAL, cache: dict | None = None
+    name: str,
+    data: bytes,
+    codec,
+    model_bytes: int,
+    label: str = NEURAL,
+    cache: dict | None = None,
+    say: Callable[[str], None] | None = None,
 ) -> Result:
     """Time the neural codec once each way (it is far too slow to repeat).
 
@@ -162,8 +187,10 @@ def run_neural(
         size, t_c, t_d = cache[key]["bytes"], cache[key]["compress_s"], cache[key]["decompress_s"]
     else:
         # verify=False: the decompress below is the round-trip check, timed separately.
-        packed, t_c = _best_time(lambda: codec.compress(data, verify=False), 1)
-        unpacked, t_d = _best_time(lambda: codec.decompress(packed), 1)
+        on_c = _progress(say, "compress", len(data)) if say else None
+        on_d = _progress(say, "decompress", len(data)) if say else None
+        packed, t_c = _best_time(lambda: codec.compress(data, verify=False, progress=on_c), 1)
+        unpacked, t_d = _best_time(lambda: codec.decompress(packed, progress=on_d), 1)
         if unpacked != data:
             raise RuntimeError(f"{label} failed to round-trip {name}")
         size = len(packed)
@@ -266,7 +293,7 @@ def run_bench(
             say(f"  {info.label} ...")
             before = len(cache) if cache is not None else 0
             run.results.append(
-                run_neural(test_set.name, data, codec, info.bytes, info.label, cache)
+                run_neural(test_set.name, data, codec, info.bytes, info.label, cache, say)
             )
             if cache is not None and cache_path is not None and len(cache) != before:
                 cache_path.parent.mkdir(parents=True, exist_ok=True)

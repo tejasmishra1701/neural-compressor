@@ -129,3 +129,49 @@ def download_enwik8(dest_dir: str | Path = "data") -> Path:
         target.unlink()
         raise RuntimeError("enwik8 failed its size or checksum check; delete the zip and retry")
     return target
+
+
+# An out-of-domain test set: a public-domain novel. Project Gutenberg eBook
+# #1342, Pride and Prejudice by Jane Austen (public domain in the USA).
+NOVEL_URL = "https://www.gutenberg.org/cache/epub/1342/pg1342.txt"
+NOVEL_FILE = "pride-and-prejudice.txt"
+# Size and SHA-256 of the novel's text as built on 2026-12-17. Gutenberg edits
+# its files now and then; if the text changes, the build stops instead of
+# quietly benchmarking different bytes under the same name.
+NOVEL_SIZE: int | None = 737_914
+NOVEL_SHA256: str | None = "ec5006ab5edb21cf0ee304712665ef03a8a96bc5ef2e8bb70877dca86973d79c"
+
+
+def gutenberg_text(raw: bytes) -> bytes:
+    """The book alone: the text between Gutenberg's START and END marker lines,
+    with Windows line endings turned into plain newlines and the blank lines
+    around it trimmed. The licence header and footer are Gutenberg's, not the
+    author's, and would be the same boilerplate in every book."""
+    text = raw.replace(b"\r\n", b"\n")
+    start = text.find(b"*** START OF THE PROJECT GUTENBERG EBOOK")
+    end = text.find(b"*** END OF THE PROJECT GUTENBERG EBOOK")
+    if start < 0 or end < 0 or end < start:
+        raise ValueError("no Project Gutenberg START and END markers found")
+    body_start = text.index(b"\n", start) + 1
+    return text[body_start:end].strip(b"\n ") + b"\n"
+
+
+def download_novel(dest_dir: str | Path = "data") -> Path:
+    """Fetch Pride and Prejudice into dest_dir, keep the book's text, and check it."""
+    import hashlib
+
+    dest_dir = Path(dest_dir)
+    raw_path = dest_dir / "raw" / "gutenberg" / "pg1342.txt"
+    if not raw_path.exists():
+        fetch(NOVEL_URL, raw_path, done=lambda: raw_path.stat().st_size > 0)
+    text = gutenberg_text(raw_path.read_bytes())
+    if NOVEL_SIZE is not None and (
+        len(text) != NOVEL_SIZE or hashlib.sha256(text).hexdigest() != NOVEL_SHA256
+    ):
+        raise RuntimeError(
+            f"the novel's text differs from the recorded one: delete {raw_path} and retry, "
+            "and if it still differs, Gutenberg has changed the file"
+        )
+    target = dest_dir / NOVEL_FILE
+    target.write_bytes(text)
+    return target
