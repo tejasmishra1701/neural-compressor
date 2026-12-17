@@ -18,3 +18,8 @@ runs/
 
 .ipynb_checkpoints/
 .uv-python/
+
+# browser demo: packages, build output, and untrained models exported for timing
+web/node_modules/
+web/dist/
+web/public/probe/

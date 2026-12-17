@@ -202,3 +202,17 @@ def test_small_multi_differs_from_small_en_only_in_its_data() -> None:
     listed = multi.train_paths + multi.val_paths
     assert len(multi.train_paths) == len(multi.val_paths) == 3
     assert not any("test" in path for path in listed)  # test files are never trained on
+
+
+def test_web_multi_is_small_multi_with_a_smaller_network() -> None:
+    from nc.model import ByteTransformer
+
+    root = Path(__file__).parent.parent / "configs"
+    multi, web = load_config(root / "small-multi.yaml"), load_config(root / "web-multi.yaml")
+    assert web.name == "web-multi"
+    for key, value in vars(multi).items():
+        if key not in {"name", "model"}:
+            assert getattr(web, key) == value, key
+    assert (web.model.n_layers, web.model.d_model) == (4, 192)
+    assert (web.model.n_heads, web.model.context) == (multi.model.n_heads, multi.model.context)
+    assert ByteTransformer(web.model).num_parameters() == 1_927_296

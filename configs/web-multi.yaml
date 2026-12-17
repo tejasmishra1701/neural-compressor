@@ -1,0 +1,15 @@
+# The browser demo's model: the small-multi data and schedule with a smaller
+# network (about 1.9M parameters, a 7.8 MB ONNX file), so a visitor's browser
+# can download it and run it one byte at a time.
+#
+# Size chosen by timing untrained models of three widths in the browser:
+#   uv run nc export configs/web-multi.yaml web/public/probe --full
+#   then open probe.html?m=probe from `npm run dev` in web/
+#
+# After training: uv run nc export runs/web-multi/final.pt web/public/model
+base: small-multi.yaml
+name: web-multi
+
+model:
+  n_layers: 4
+  d_model: 192

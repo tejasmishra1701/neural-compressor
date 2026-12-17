@@ -287,6 +287,44 @@ def chunk_sweep_command(
     typer.echo(f"wrote {out}")
 
 
+@app.command("export")
+def export_command(
+    model: Path = typer.Argument(
+        ...,
+        exists=True,
+        dir_okay=False,
+        help="A trained final.pt. Or a config .yaml: exports an UNTRAINED model of "
+        "that shape, which is only good for timing.",
+    ),
+    out_dir: Path = typer.Argument(..., help="Folder for model.onnx and model.json."),
+    full: bool = typer.Option(
+        False, help="Also write full.onnx, the whole-window graph, to time against."
+    ),
+) -> None:
+    """Export a model to ONNX for the browser demo."""
+    from nc.codec import load_model
+    from nc.export import export_full, write_web_model
+    from nc.model import ByteTransformer
+
+    if model.suffix in (".yaml", ".yml"):
+        import torch
+
+        from nc.train import load_config
+
+        cfg = load_config(model)
+        torch.manual_seed(cfg.seed)
+        net = ByteTransformer(cfg.model).eval()
+        typer.echo("untrained weights: for timing only")
+    else:
+        net = load_model(model)
+    write_web_model(net, out_dir)
+    size = (out_dir / "model.onnx").stat().st_size
+    typer.echo(f"wrote {out_dir / 'model.onnx'} ({size:,} bytes, {net.num_parameters():,} params)")
+    typer.echo(f"wrote {out_dir / 'model.json'}")
+    if full:
+        typer.echo(f"wrote {export_full(net, out_dir / 'full.onnx')}")
+
+
 @app.command("plots")
 def plots_command(
     results: Path = typer.Option(Path("results"), help="Folder holding the CSVs and the plots."),
