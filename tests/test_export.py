@@ -10,7 +10,14 @@ from typer.testing import CliRunner
 
 from nc.cli import app
 from nc.codec import model_hash
-from nc.export import OnnxStepper, StepModule, export_full, export_step, write_web_model
+from nc.export import (
+    OnnxStepper,
+    StepModule,
+    export_full,
+    export_step,
+    web_cost,
+    write_web_model,
+)
 from nc.model import ByteTransformer, ModelConfig
 from nc.stepper import Stepper, window_starts
 
@@ -102,9 +109,11 @@ def test_web_model_folder_describes_the_model(model: ByteTransformer, web_dir: P
         "d_model": 48,
         "head_dim": 12,
         "context": CONTEXT,
+        "keep": CONTEXT // 2,
         "parameters": model.num_parameters(),
         "hash": model_hash(model).hex(),
         "onnx_bytes": (web_dir / "model.onnx").stat().st_size,
+        "trained": True,
     }
     # One self-contained file: the browser fetches model.onnx and nothing else.
     assert sorted(p.name for p in web_dir.iterdir()) == ["model.json", "model.onnx"]
@@ -138,3 +147,47 @@ def test_cli_export_of_a_config_writes_an_untrained_model_for_timing(tmp_path: P
     assert result.exit_code == 0, result.output
     assert "untrained" in result.output
     assert (out / "model.onnx").exists() and (out / "full.onnx").exists()
+    assert json.loads((out / "model.json").read_text(encoding="utf-8"))["trained"] is False
+
+
+@pytest.mark.parametrize("keep", [0, 3, CONTEXT - 1])
+def test_keep_sets_how_much_history_survives_a_refill(
+    model: ByteTransformer, web_dir: Path, keep: int
+) -> None:
+    length = CONTEXT * 2 + 4
+    torch.manual_seed(8)
+    data = torch.randint(0, 256, (length,))
+    stepper = OnnxStepper(web_dir, keep=keep)
+    start, n = 0, 0
+    with torch.inference_mode():
+        for j in range(length):
+            if n == CONTEXT:  # the policy, written out
+                start, n = j - keep, keep
+            n += 1
+            expected = model(data[None, start : j + 1])[0, -1].numpy()
+            assert np.allclose(stepper.feed(int(data[j])), expected, atol=1e-4), j
+
+
+def test_keep_is_checked_and_written(model: ByteTransformer, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="keep"):
+        write_web_model(model, tmp_path / "bad", keep=CONTEXT)
+    write_web_model(model, tmp_path / "ok", keep=4)
+    assert json.loads((tmp_path / "ok" / "model.json").read_text(encoding="utf-8"))["keep"] == 4
+    assert OnnxStepper(tmp_path / "ok").keep == 4
+
+
+def test_web_cost_payload_is_close_to_the_sum_of_byte_costs(web_dir: Path) -> None:
+    data = bytes(range(60, 60 + CONTEXT * 2 + 5))
+    size, bits = web_cost(web_dir, data)
+    assert len(bits) == len(data)
+    assert abs(size - sum(bits) / 8) <= 2
+    # An untrained model knows nothing: about 8 bits a byte.
+    assert 7.5 < sum(bits) / len(data) < 8.5
+
+
+def test_cli_web_cost_compares_keep_values(web_dir: Path, tmp_path: Path) -> None:
+    text = tmp_path / "t.txt"
+    text.write_bytes(bytes(range(40, 100)))
+    result = CliRunner().invoke(app, ["web-cost", str(web_dir), str(text), "--keep", "8,2"])
+    assert result.exit_code == 0, result.output
+    assert "keep 8: 60 ->" in result.output and "keep 2: 60 ->" in result.output

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Neural text compressor</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Compress text with a small language model</h1>
+        <p class="lede">
+          A language model guesses each next byte. Good guesses cost almost nothing to store, bad ones cost a
+          lot. Type or paste something and see what each character cost.
+        </p>
+      </header>
+
+      <section class="card" aria-labelledby="input-title">
+        <div class="row between">
+          <h2 id="input-title">Your text</h2>
+          <div class="samples" role="group" aria-label="Sample texts">
+            <span>Try:</span>
+            <button type="button" class="link" data-sample="english">English</button>
+            <button type="button" class="link" data-sample="hindi" lang="hi">हिन्दी</button>
+            <button type="button" class="link" data-sample="hinglish">Hinglish</button>
+          </div>
+        </div>
+        <textarea id="text" rows="6" maxlength="2000" spellcheck="false" aria-describedby="count"></textarea>
+        <div class="row between">
+          <span id="count" class="muted"></span>
+          <button type="button" id="go" class="primary" disabled>Loading model…</button>
+        </div>
+        <div id="progress" class="progress" hidden>
+          <div class="track"><div id="bar" class="fill"></div></div>
+          <span id="progress-text" class="muted"></span>
+        </div>
+        <p id="error" class="status bad" role="alert" hidden></p>
+      </section>
+
+      <section id="results" class="card" aria-labelledby="sizes-title" hidden>
+        <h2 id="sizes-title">Sizes</h2>
+        <div id="sizes" class="sizes"></div>
+        <p id="verified" class="status" role="status"></p>
+        <p id="timing" class="muted small"></p>
+      </section>
+
+      <section id="map-card" class="card" aria-labelledby="map-title" hidden>
+        <h2 id="map-title">What each character cost</h2>
+        <div id="legend" class="legend" aria-label="Colour scale, bits per character"></div>
+        <div id="map" class="map" lang="und"></div>
+        <p id="readout" class="readout muted" aria-live="polite">Hover or tap a character.</p>
+      </section>
+
+      <footer class="muted small">
+        <p>
+          Everything runs in your browser; your text is not sent anywhere. The sizes do not count the model
+          itself (<span id="model-size">a few megabytes</span>), which both sides need. For short text that
+          is the larger cost by far; the
+          <a href="https://github.com/tejasmishra1701/neural-compressor/blob/main/results/bench-multi.md"
+            >benchmark</a
+          >
+          does the full accounting.
+        </p>
+        <p id="model-note"></p>
+        <p><a href="https://github.com/tejasmishra1701/neural-compressor">Source and write-up</a></p>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -140,9 +140,22 @@ def export_full(model: ByteTransformer, out: Path) -> Path:
     return _export(model, args, out, ["tokens"], ["logits"])
 
 
-def write_web_model(model: ByteTransformer, out_dir: Path) -> Path:
-    """Write model.onnx and model.json into `out_dir`, the folder the page loads."""
+def write_web_model(
+    model: ByteTransformer, out_dir: Path, trained: bool = True, keep: int | None = None
+) -> Path:
+    """Write model.onnx and model.json into `out_dir`, the folder the page loads.
+
+    `trained=False` marks weights that were never trained (exported for timing),
+    so the page can say its sizes mean nothing.
+
+    `keep` is how many of the newest bytes survive when the window fills
+    (default: half the context, as in stepper.py). Refilling re-feeds those
+    bytes, so a smaller `keep` is faster and compresses a little worse. It is
+    part of the format: both directions read it from model.json."""
     cfg = model.cfg
+    keep = cfg.context // 2 if keep is None else keep
+    if not 0 <= keep < cfg.context:
+        raise ValueError(f"keep must be from 0 to context - 1, got {keep}")
     onnx_path = export_step(model, out_dir / "model.onnx")
     meta = {
         "format": FORMAT,
@@ -151,9 +164,11 @@ def write_web_model(model: ByteTransformer, out_dir: Path) -> Path:
         "d_model": cfg.d_model,
         "head_dim": cfg.d_model // cfg.n_heads,
         "context": cfg.context,
+        "keep": keep,
         "parameters": model.num_parameters(),
         "hash": model_hash(model).hex(),
         "onnx_bytes": onnx_path.stat().st_size,
+        "trained": trained,
     }
     (out_dir / "model.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return out_dir
@@ -164,12 +179,12 @@ class OnnxStepper:
 
     This is the specification the TypeScript in web/ follows, and what the
     tests check against PyTorch. Window policy, same as stepper.py: when all
-    `context` slots are full, keep the newest half and feed those bytes again
-    from position 0 (their logits are thrown away; only their keys and values
-    are wanted).
+    `context` slots are full, keep the newest `keep` bytes (model.json; half
+    the context by default) and feed those again from position 0. Their logits
+    are thrown away; only their keys and values are wanted.
     """
 
-    def __init__(self, web_dir: Path) -> None:
+    def __init__(self, web_dir: Path, keep: int | None = None) -> None:
         import numpy as np
         import onnxruntime as ort  # dev dependency: only tests and checks need it
 
@@ -178,7 +193,7 @@ class OnnxStepper:
         if meta["format"] != FORMAT:
             raise ValueError(f"model.json format {meta['format']}, expected {FORMAT}")
         self.context: int = meta["context"]
-        self.keep = self.context // 2
+        self.keep: int = meta["keep"] if keep is None else keep
         shape = (meta["n_layers"], meta["n_heads"], self.context, meta["head_dim"])
         self.keys = np.zeros(shape, dtype=np.float32)
         self.values = np.zeros(shape, dtype=np.float32)
@@ -213,3 +228,25 @@ class OnnxStepper:
         logits = self._step(token, len(self.tokens))
         self.tokens.append(token)
         return logits
+
+
+def web_cost(web_dir: Path, data: bytes, keep: int | None = None) -> tuple[int, list[float]]:
+    """Code `data` the way the page does, in Python: (payload bytes, bits per byte).
+
+    Used to choose `keep` and to cross-check the page. The payload size will
+    not match the browser's to the byte: the two runtimes round differently.
+    """
+    from nc.cdf import logits_to_cum, symbol_bits
+    from nc.codec import PRIME
+    from nc.coder import Encoder
+
+    stepper = OnnxStepper(web_dir, keep)
+    enc = Encoder()
+    bits = []
+    token = PRIME
+    for byte in data:
+        cum = logits_to_cum(torch.from_numpy(stepper.feed(token)))
+        enc.encode(cum, byte)
+        bits.append(symbol_bits(cum, byte))
+        token = byte
+    return len(enc.finish()), bits

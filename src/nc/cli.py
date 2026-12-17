@@ -300,6 +300,9 @@ def export_command(
     full: bool = typer.Option(
         False, help="Also write full.onnx, the whole-window graph, to time against."
     ),
+    keep: int | None = typer.Option(
+        None, help="Bytes kept when the window fills (default: half the context)."
+    ),
 ) -> None:
     """Export a model to ONNX for the browser demo."""
     from nc.codec import load_model
@@ -315,14 +318,55 @@ def export_command(
         torch.manual_seed(cfg.seed)
         net = ByteTransformer(cfg.model).eval()
         typer.echo("untrained weights: for timing only")
+        trained = False
     else:
         net = load_model(model)
-    write_web_model(net, out_dir)
+        trained = True
+    write_web_model(net, out_dir, trained=trained, keep=keep)
     size = (out_dir / "model.onnx").stat().st_size
     typer.echo(f"wrote {out_dir / 'model.onnx'} ({size:,} bytes, {net.num_parameters():,} params)")
     typer.echo(f"wrote {out_dir / 'model.json'}")
     if full:
         typer.echo(f"wrote {export_full(net, out_dir / 'full.onnx')}")
+
+
+@app.command("web-vectors")
+def web_vectors_command(
+    out: Path = typer.Argument(
+        Path("web/tests/fixtures/coder.json"), help="Where to write the JSON file."
+    ),
+) -> None:
+    """Write the arithmetic coder's test vectors for the TypeScript port."""
+    from nc.webvectors import write_vectors
+
+    typer.echo(f"wrote {write_vectors(out)}")
+
+
+@app.command("web-cost")
+def web_cost_command(
+    web_dir: Path = typer.Argument(..., exists=True, file_okay=False, help="Exported model."),
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, help="Text to code."),
+    length: int = typer.Option(4096, help="Bytes to code, from --start."),
+    start: int = typer.Option(0, help="Offset of the first byte."),
+    keep: str = typer.Option("", help="Comma-separated keep values to compare, e.g. 256,128,64."),
+) -> None:
+    """Code a piece of a file the way the browser demo does, and report the size.
+
+    Compares `keep` settings: fewer bytes kept at a window refill means fewer
+    model steps and slightly worse compression.
+    """
+    from nc.export import web_cost
+
+    with file.open("rb") as f:
+        f.seek(start)
+        data = f.read(length)
+    keeps: list[int | None] = [int(k) for k in keep.split(",") if k] or [None]
+    for k in keeps:
+        size, _ = web_cost(web_dir, data, k)
+        label = "default" if k is None else str(k)
+        typer.echo(
+            f"keep {label}: {len(data):,} -> {size:,} bytes ({8 * size / len(data):.3f} bits/byte)"
+        )
 
 
 @app.command("plots")
