@@ -170,3 +170,35 @@ def test_time_steps_measures_a_rate_and_leaves_nothing_behind(tmp_path) -> None:
     rate = time_steps(cfg, steps=10)
     assert rate > 0
     assert not cfg.run_dir.exists()
+
+
+def test_several_pre_split_files_are_joined_for_training(tmp_path: Path) -> None:
+    from nc.train import load_train_val
+
+    a, b, v = tmp_path / "a.txt", tmp_path / "b.txt", tmp_path / "v.txt"
+    a.write_bytes(b"A" * 300)
+    b.write_bytes(b"B" * 100)
+    v.write_bytes(b"V" * 80)
+    cfg = TrainConfig(train_paths=[str(a), str(b)], val_paths=[str(v)])
+    cfg.model.context = 16
+    train_data, val_data = load_train_val(cfg)
+    assert bytes(train_data.tolist()) == b"A" * 300 + b"B" * 100
+    assert bytes(val_data.tolist()) == b"V" * 80
+    # No validation files: evaluation falls back to the training bytes.
+    alone = TrainConfig(train_paths=[str(a)])
+    alone.model.context = 16
+    train_data, val_data = load_train_val(alone)
+    assert val_data is train_data
+
+
+def test_small_multi_differs_from_small_en_only_in_its_data() -> None:
+    root = Path(__file__).parent.parent / "configs"
+    small, multi = load_config(root / "small-en.yaml"), load_config(root / "small-multi.yaml")
+    assert multi.name == "small-multi"
+    data_keys = {"name", "train_paths", "val_paths"}
+    for key, value in vars(small).items():
+        if key not in data_keys:
+            assert getattr(multi, key) == value, key
+    listed = multi.train_paths + multi.val_paths
+    assert len(multi.train_paths) == len(multi.val_paths) == 3
+    assert not any("test" in path for path in listed)  # test files are never trained on

@@ -62,6 +62,42 @@ def get_batch(
     return crops[:, :-1].to(device), crops[:, 1:].to(device)
 
 
+def fetch(url: str, dest: Path, size: int | None = None, done=None) -> Path:
+    """Download url to dest, resuming a partial file instead of starting again.
+
+    The file is complete when it has `size` bytes, or when `done()` says so.
+    Slow servers drop connections; each retry asks only for the missing tail.
+    """
+    import urllib.error
+    import urllib.request
+
+    def complete() -> bool:
+        if not dest.exists():
+            return False
+        return done() if done is not None else dest.stat().st_size == size
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for _attempt in range(200):
+        if complete():
+            return dest
+        have = dest.stat().st_size if dest.exists() else 0
+        request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                resumed = response.status == 206
+                with dest.open("ab" if resumed else "wb") as f:
+                    while chunk := response.read(1 << 16):
+                        f.write(chunk)
+        except urllib.error.HTTPError as err:
+            if err.code != 416:  # 416 = nothing left to fetch
+                raise
+        except (TimeoutError, urllib.error.URLError, ConnectionError):
+            continue  # stalled or dropped connection: reconnect and resume
+    if complete():
+        return dest
+    raise RuntimeError(f"could not finish downloading {url}")
+
+
 ENWIK8_URL = "https://mattmahoney.net/dc/enwik8.zip"
 ENWIK8_SIZE = 100_000_000  # the first 10^8 bytes of an English Wikipedia dump
 ENWIK8_SHA256 = "2b49720ec4d78c3c9fabaee6e4179a5e997302b3a70029f30f2d582218c024a8"
@@ -74,8 +110,6 @@ def download_enwik8(dest_dir: str | Path = "data") -> Path:
     last 5 MB test, which split_bytes(data, 0.05, 0.05) reproduces exactly.
     """
     import hashlib
-    import urllib.error
-    import urllib.request
     import zipfile
 
     dest_dir = Path(dest_dir)
@@ -86,25 +120,7 @@ def download_enwik8(dest_dir: str | Path = "data") -> Path:
 
     archive = dest_dir / "enwik8.zip"
     if not (archive.exists() and zipfile.is_zipfile(archive)):
-        # The server is slow; keep what has arrived and ask only for the rest.
-        for _attempt in range(200):
-            have = archive.stat().st_size if archive.exists() else 0
-            request = urllib.request.Request(ENWIK8_URL, headers={"Range": f"bytes={have}-"})
-            try:
-                with urllib.request.urlopen(request, timeout=60) as response:
-                    resumed = response.status == 206
-                    with archive.open("ab" if resumed else "wb") as f:
-                        while chunk := response.read(1 << 16):
-                            f.write(chunk)
-            except urllib.error.HTTPError as err:
-                if err.code != 416:  # 416 = nothing left to fetch
-                    raise
-            except (TimeoutError, urllib.error.URLError, ConnectionError):
-                continue  # stalled or dropped connection: reconnect and resume
-            if zipfile.is_zipfile(archive):
-                break
-        else:
-            raise RuntimeError(f"could not finish downloading {ENWIK8_URL}")
+        fetch(ENWIK8_URL, archive, done=lambda: zipfile.is_zipfile(archive))
 
     with zipfile.ZipFile(archive) as z:
         z.extract("enwik8", dest_dir)

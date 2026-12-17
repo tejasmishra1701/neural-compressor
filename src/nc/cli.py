@@ -208,6 +208,24 @@ def data_enwik8(
     typer.echo(f"{path}: {path.stat().st_size:,} bytes, checksum ok")
 
 
+@data_app.command("multi")
+def data_multi(
+    dest: Path = typer.Option(
+        Path("data"), help="Directory holding enwik8; output goes in multi/."
+    ),
+) -> None:
+    """Build the English, Hindi and Hinglish train, validation and test files.
+
+    Needs enwik8 already in place. Downloads Hindi Wikipedia text, COMI-LINGUA
+    and PHINC (about 310 MB in all) into raw/ the first time.
+    """
+    from nc.corpora import build_multi
+
+    manifest = build_multi(dest, say=typer.echo)
+    for name, entry in manifest.items():
+        typer.echo(f"{name:<22} {entry['bytes']:>12,} bytes  {entry['sha256'][:12]}")
+
+
 @app.command("bench")
 def bench_command(
     spec: Path = typer.Argument(..., exists=True, dir_okay=False, help="Benchmark spec (YAML)."),

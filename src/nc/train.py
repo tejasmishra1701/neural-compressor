@@ -31,6 +31,12 @@ class TrainConfig:
     # crop from (as in overfitting runs with 0.0), evaluation uses the training bytes.
     val_fraction: float = 0.05
     test_fraction: float = 0.05
+    # Several corpora at once (the multilingual model): files that are already
+    # split, given explicitly. When train_paths is set it replaces data_path and
+    # the fractions; the files are joined end to end, so a random crop lands in
+    # each corpus in proportion to its size in bytes.
+    train_paths: list[str] = field(default_factory=list)
+    val_paths: list[str] = field(default_factory=list)
     model: ModelConfig = field(default_factory=ModelConfig)
 
     batch_size: int = 32
@@ -67,6 +73,23 @@ class TrainConfig:
     @property
     def run_dir(self) -> Path:
         return Path(self.out_dir) / self.name
+
+
+def load_train_val(cfg: TrainConfig) -> tuple[Tensor, Tensor]:
+    """The bytes to train on and the bytes to evaluate on.
+
+    If there is no usable validation data, evaluation falls back to the
+    training bytes (the same object, so callers can tell).
+    """
+    if cfg.train_paths:
+        # A crop can straddle the join between two files; with a handful of
+        # joins in hundreds of megabytes that is too rare to matter.
+        train = torch.cat([load_bytes(p) for p in cfg.train_paths])
+        val = torch.cat([load_bytes(p) for p in cfg.val_paths]) if cfg.val_paths else train
+    else:
+        splits = split_bytes(load_bytes(cfg.data_path), cfg.val_fraction, cfg.test_fraction)
+        train, val = splits.train, splits.val
+    return train, (val if val.numel() >= cfg.model.context + 1 else train)
 
 
 def _read_config_dict(path: Path) -> dict:
@@ -214,10 +237,8 @@ def train(
     ckpt_path = run_dir / "latest.pt"
     log_path = run_dir / "log.csv"
 
-    splits = split_bytes(load_bytes(cfg.data_path), cfg.val_fraction, cfg.test_fraction)
-    train_data = splits.train
-    val_on_train = splits.val.numel() < cfg.model.context + 1
-    val_data = train_data if val_on_train else splits.val
+    train_data, val_data = load_train_val(cfg)
+    val_on_train = val_data is train_data
 
     torch.manual_seed(cfg.seed)
     batch_gen = torch.Generator().manual_seed(cfg.seed)

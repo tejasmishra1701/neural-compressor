@@ -1,0 +1,21 @@
+# The three-language table. Run: uv run nc bench configs/bench-multi.yaml
+# Writes results/bench-multi.csv and results/bench-multi.md.
+# The test files come from: uv run nc data multi
+name: bench-multi
+out_dir: results
+
+model: runs/small-multi/final.pt
+chunk_size: 4096
+batch_size: 64
+threads: 6
+
+sets:
+  - name: english-test
+    path: data/multi/english.test.txt
+    note: The enwik8 test split (the same bytes as enwik8-test in the main benchmark).
+  - name: hindi-test
+    path: data/multi/hindi.test.txt
+    note: Hindi Wikipedia articles held out from training (Devanagari, 3 bytes per letter).
+  - name: hinglish-test
+    path: data/multi/hinglish.test.txt
+    note: Held-out Hinglish. COMI-LINGUA test sentences in mixed script, their Roman-script versions, and PHINC tweets.

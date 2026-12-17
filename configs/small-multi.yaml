@@ -1,0 +1,19 @@
+# The multilingual model: the small-en architecture and schedule, trained on
+# English, Hindi and Hinglish together. Only the data differs from small-en,
+# so the two models can be compared directly.
+#
+# Build the data first: uv run nc data enwik8, then uv run nc data multi
+base: small-en.yaml
+name: small-multi
+
+# Pre-split files, joined end to end: a random crop falls in each language in
+# proportion to its bytes (about 47% English, 47% Hindi, 5% Hinglish).
+# The *.test.txt files are never listed here; only the benchmark reads them.
+train_paths:
+  - data/multi/english.train.txt
+  - data/multi/hindi.train.txt
+  - data/multi/hinglish.train.txt
+val_paths:
+  - data/multi/english.val.txt
+  - data/multi/hindi.val.txt
+  - data/multi/hinglish.val.txt
