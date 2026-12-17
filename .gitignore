@@ -23,3 +23,5 @@ runs/
 web/node_modules/
 web/dist/
 web/public/probe/
+# the one model the demo page serves is committed (agreed exception to *.onnx)
+!web/public/model/model.onnx

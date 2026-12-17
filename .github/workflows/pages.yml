@@ -1,0 +1,56 @@
+# Builds the browser demo in web/ and publishes it with GitHub Pages.
+#
+# One-time setup in the repository: Settings -> Pages -> Source: "GitHub Actions".
+# Started by hand for now (Actions tab -> this workflow -> Run workflow).
+name: Deploy demo to GitHub Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer run waits for the one in progress.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the exported model is in the repository
+        run: |
+          test -f web/public/model/model.onnx && test -f web/public/model/model.json || {
+            echo "web/public/model/ is missing. Export it first:"
+            echo "  uv run nc export runs/web-multi/final.pt web/public/model"
+            exit 1
+          }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
