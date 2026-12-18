@@ -1,0 +1,25 @@
+# Two model sizes on the same three test sets: what does shrinking the model
+# for the browser cost? Run: uv run nc bench configs/bench-size.yaml
+# Writes results/bench-size.csv and results/bench-size.md.
+name: bench-size
+out_dir: results
+
+# Same data and schedule; only the network differs (6 layers of width 256
+# against 4 layers of width 192).
+models:
+  nc small-multi (three languages): runs/small-multi/final.pt
+  nc web-multi (browser demo, 1.9M): runs/web-multi/final.pt
+chunk_size: 4096
+batch_size: 64
+threads: 6
+
+sets:
+  - name: english-test
+    path: data/multi/english.test.txt
+    note: The enwik8 test split.
+  - name: hindi-test
+    path: data/multi/hindi.test.txt
+    note: Hindi Wikipedia articles held out from training.
+  - name: hinglish-test
+    path: data/multi/hinglish.test.txt
+    note: Held-out Hinglish (COMI-LINGUA test sentences and PHINC tweets).

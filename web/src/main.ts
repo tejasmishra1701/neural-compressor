@@ -47,13 +47,24 @@ let runId = 0; // a newer run makes older ones stop
 
 class Stopped extends Error {}
 
+/** Hand control back to the browser for a moment. A message to ourselves is
+ *  used instead of setTimeout: timers are held back to 4 ms or more, and to a
+ *  second or more on a page that is not in view; messages are not. */
+function yieldToBrowser(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  });
+}
+
 /** Let the browser repaint now and then. The model runs on the page's own
  *  thread, so without these pauses nothing on screen would move until the end. */
 function pacer(everyMs = 40) {
   let last = performance.now();
   return async (): Promise<boolean> => {
     if (performance.now() - last < everyMs) return false;
-    await new Promise((r) => setTimeout(r));
+    await yieldToBrowser();
     last = performance.now();
     return true;
   };

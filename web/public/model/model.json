@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "n_layers": 4,
+  "n_heads": 4,
+  "d_model": 192,
+  "head_dim": 48,
+  "context": 512,
+  "keep": 64,
+  "parameters": 1927296,
+  "hash": "c11514b8c00dedcddc24cbcfa50bcd30",
+  "onnx_bytes": 7903139,
+  "trained": true
+}

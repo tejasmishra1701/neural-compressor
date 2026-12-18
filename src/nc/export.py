@@ -36,6 +36,7 @@ from nc.model import Block, ByteTransformer
 if TYPE_CHECKING:
     import numpy as np
 
+TINY = 1e-30  # attention weights below this become exactly zero (see StepModule)
 FORMAT = 1  # bump when the step graph's inputs, outputs or window policy change
 
 
@@ -86,6 +87,11 @@ class StepModule(nn.Module):
             own = (q * k).sum(dim=1, keepdim=True)  # (H, 1)
             # Softmax over the T stored slots plus itself, as one row of T + 1.
             weights = torch.softmax(torch.cat([old, own], dim=1) / math.sqrt(D), dim=1)
+            # A trained model gives slots it does not care about weights like
+            # 1e-40. Floats that small ("denormal") are computed many times
+            # slower than ordinary ones in WebAssembly. Anything under 1e-30 is
+            # set to exactly zero: far too small to change the result.
+            weights = torch.where(weights < TINY, torch.zeros_like(weights), weights)
             # Weighted average of the values: stored ones, plus its own.
             y = (weights[:, None, :-1] @ values[i]).squeeze(1) + weights[:, -1:] * v  # (H, D)
             x = x + block.attn.proj(y.reshape(1, H * D))

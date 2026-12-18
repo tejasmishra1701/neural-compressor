@@ -1,0 +1,26 @@
+{
+  "7c8d6c7f5aa9e0d580123224ec59888b:86f62c0adeb6c27763f308b8913bec743626421a4d2b4010f1e177a40eef7750:4096:64:6": {
+    "test_set": "english-test",
+    "model": "nc small-multi (three languages)",
+    "bytes": 830660,
+    "compress_s": 1834.9071982999885,
+    "decompress_s": 2576.6426515000057,
+    "measured": "2026-12-18"
+  },
+  "7c8d6c7f5aa9e0d580123224ec59888b:e66e3725b04fce500139e03ec4bcebe194c28796f5e53353f645e86cd45574b7:4096:64:6": {
+    "test_set": "hindi-test",
+    "model": "nc small-multi (three languages)",
+    "bytes": 411709,
+    "compress_s": 2054.129279200002,
+    "decompress_s": 2000.0357612999942,
+    "measured": "2026-12-18"
+  },
+  "7c8d6c7f5aa9e0d580123224ec59888b:f7ffd211caaba2aed99d918b96052e2e4cabd5dea18d97593fde9f147c3263ea:4096:64:6": {
+    "test_set": "hinglish-test",
+    "model": "nc small-multi (three languages)",
+    "bytes": 295255,
+    "compress_s": 990.153553199998,
+    "decompress_s": 935.1510015999957,
+    "measured": "2026-12-18"
+  }
+}
